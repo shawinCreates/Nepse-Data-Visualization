@@ -1,0 +1,27 @@
+# Secrets
+.env
+.env.*
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+
+# Node / build output
+frontend/node_modules/
+frontend/dist/
+
+# Scraped/heavy data (regenerable via Market_Scrape + processing/)
+Data/csv/
+Data/cleaned_csv/
+Data/excel/
+Data/database/
+Data/notebook/
+
+# Tooling
+.impeccable/
+
+# OS / editor
+.DS_Store

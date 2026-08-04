@@ -1,0 +1,9 @@
+pandas
+scrapy
+openpyxl
+uvicorn
+fastapi
+sqlalchemy
+pydantic
+httpx
+python-dotenv
