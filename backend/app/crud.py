@@ -1,8 +1,42 @@
-from sqlalchemy import func
+"""Unified read layer: SQLite-first with a Neon fallback.
+
+Each public function returns rows in a canonical tuple order (see the
+column constants in app.database) regardless of which backend served the
+query, so callers never branch on the source. Functions raise
+NeonUnavailable only when local data is absent AND the Neon fallback also
+fails; connection errors on a populated local DB never surface.
+"""
+
 from sqlalchemy import text
 
+from .database import (
+    BROKERS_COLUMNS,
+    BROKER_HISTORY_COLUMNS,
+    TOP_KIND_COLUMNS,
+)
 from .models import DailyPrice
+from .neon import (
+    NeonUnavailable,
+    _fetch_all,
+    get_latest_trade_date as _neon_latest_trade_date,
+    get_symbols as _neon_symbols,
+)
 
+# Ordering of the ohlcv/daily_price 14-value rows shared by candles and quotes.
+_OHLCV_ROW_SELECT = (
+    "date, open, high, low, close, vwap, volume, turnover, "
+    "transactions, prev_close, avg_120_days, avg_180_days, week52_high, week52_low"
+)
+_OHLCV_NEON_ROW_SELECT = (
+    "trade_date, open, high, low, close, NULLIF(vwap, 0), volume, turnover, "
+    "transactions, NULLIF(prev_close, 0), NULLIF(avg_120_days, 0), "
+    "NULLIF(avg_180_days, 0), NULLIF(week52_high, 0), NULLIF(week52_low, 0)"
+)
+
+
+# ---------------------------------------------------------------------------
+# Symbols
+# ---------------------------------------------------------------------------
 
 def get_symbols(db):
     rows = db.execute(
@@ -15,8 +49,12 @@ def get_symbols(db):
             """
         )
     ).all()
-
-    return [r[0] for r in rows]
+    if rows:
+        return [r[0] for r in rows]
+    try:
+        return _neon_symbols()
+    except NeonUnavailable:
+        return []
 
 
 def search_symbols(db, q: str):
@@ -33,35 +71,70 @@ def search_symbols(db, q: str):
         ),
         {"q": q},
     ).all()
-
     return [r[0] for r in rows]
 
 
-def get_latest(db, symbol: str):
-    return (
-        db.query(DailyPrice)
-        .filter(
-            DailyPrice.symbol == symbol
+# ---------------------------------------------------------------------------
+# Quotes
+# ---------------------------------------------------------------------------
+
+# Canonical order: (symbol, date, close, prev_close, volume, turnover,
+# transactions, avg_120_days, week52_high, week52_low)
+def get_latest_all(db):
+    rows = db.execute(
+        text(
+            """
+            SELECT symbol, date, close, prev_close AS previous_close, volume, turnover,
+                   transactions, avg_120_days, week52_high, week52_low
+            FROM ohlcv
+            WHERE date = (SELECT MAX(date) FROM ohlcv WHERE symbol <> 'N/A')
+              AND symbol <> 'N/A'
+            ORDER BY symbol
+            """
         )
-        .order_by(
-            DailyPrice.date.desc()
+    ).all()
+    if rows:
+        return rows
+    try:
+        return _fetch_all(
+            """
+            SELECT symbol, trade_date, close, prev_close, volume, turnover,
+                   transactions, avg_120_days, week52_high, week52_low
+            FROM daily_price
+            WHERE trade_date = (SELECT MAX(trade_date) FROM daily_price)
+            ORDER BY symbol
+            """
         )
-        .first()
-    )
+    except NeonUnavailable:
+        return []
 
 
-def get_recent(db, symbol: str, limit: int = 2):
-    return (
-        db.query(DailyPrice)
-        .filter(
-            DailyPrice.symbol == symbol
+# Canonical order: (date, open, high, low, close, vwap, volume, turnover,
+# transactions, prev_close, avg_120_days, avg_180_days, week52_high, week52_low)
+def get_latest(db, symbol: str, limit: int = 2):
+    rows = db.execute(
+        text(
+            f"""
+            SELECT {_OHLCV_ROW_SELECT} FROM ohlcv
+            WHERE symbol = :symbol
+            ORDER BY date DESC
+            LIMIT :limit
+            """
+        ),
+        {"symbol": symbol, "limit": limit},
+    ).all()
+    if rows:
+        return rows
+    try:
+        return _fetch_all(
+            f"""
+            SELECT {_OHLCV_NEON_ROW_SELECT} FROM daily_price
+            WHERE symbol = %s ORDER BY trade_date DESC LIMIT %s
+            """,
+            [symbol, limit],
         )
-        .order_by(
-            DailyPrice.date.desc()
-        )
-        .limit(limit)
-        .all()
-    )
+    except NeonUnavailable:
+        return []
 
 
 def get_recent_candles(db, symbol: str, limit: int = 20):
@@ -75,35 +148,21 @@ def get_recent_candles(db, symbol: str, limit: int = 20):
     return list(reversed(rows))
 
 
-def get_candles(
-    db,
-    symbol: str,
-    start=None,
-    end=None,
-):
-    query = (
-        db.query(DailyPrice)
-        .filter(
-            DailyPrice.symbol == symbol
-        )
-    )
+# ---------------------------------------------------------------------------
+# Candles (ohlcv — same 14-value row order as get_latest)
+# ---------------------------------------------------------------------------
 
+def _candles_local(db, symbol, start=None, end=None):
+    sql = f"SELECT {_OHLCV_ROW_SELECT} FROM ohlcv WHERE symbol = :symbol"
+    params = {"symbol": symbol}
     if start:
-        query = query.filter(
-            DailyPrice.date >= start
-        )
-
+        sql += " AND date >= :start"
+        params["start"] = start
     if end:
-        query = query.filter(
-            DailyPrice.date <= end
-        )
-
-    return (
-        query.order_by(
-            DailyPrice.date
-        )
-        .all()
-    )
+        sql += " AND date <= :end"
+        params["end"] = end
+    sql += " ORDER BY date"
+    return db.execute(text(sql), params).all()
 
 
 def clamp_window(start, end, lo, hi):
@@ -133,67 +192,60 @@ def get_candles_range(db, symbol: str):
     return (row[0], row[1]) if row else (None, None)
 
 
-def get_index_candles_range(db, index_name: str):
-    """Earliest and latest stored trade date for an index, or (None, None)."""
-    row = db.execute(
-        text(
-            "SELECT MIN(trade_date), MAX(trade_date) FROM indices "
-            "WHERE index_name = :index_name"
-        ),
-        {"index_name": index_name},
-    ).first()
-    return (row[0], row[1]) if row else (None, None)
+def get_candles(db, symbol: str, start=None, end=None):
+    rows = _candles_local(db, symbol, start, end)
+    if rows:
+        return rows
+    known_local = (
+        db.execute(
+            text("SELECT 1 FROM ohlcv WHERE symbol = :symbol LIMIT 1"),
+            {"symbol": symbol},
+        ).first()
+        is not None
+    )
+    if known_local:
+        # The requested window misses local data (e.g. the widget's loadMore
+        # scrolls past the earliest stored bar). Clamp the window to the
+        # stored range instead of dumping the whole history.
+        lo, hi = get_candles_range(db, symbol)
+        clamped_from, clamped_to = clamp_window(start, end, lo, hi)
+        if clamped_from is None:
+            return []
+        return _candles_local(db, symbol, clamped_from, clamped_to)
+    try:
+        sql = f"SELECT {_OHLCV_NEON_ROW_SELECT} FROM daily_price WHERE symbol = %s"
+        params = [symbol]
+        if start:
+            params.append(start)
+            sql += " AND trade_date >= %s"
+        if end:
+            params.append(end)
+            sql += " AND trade_date <= %s"
+        sql += " ORDER BY trade_date"
+        return _fetch_all(sql, params)
+    except NeonUnavailable:
+        return []
 
 
 # ---------------------------------------------------------------------------
-# SQLite-first (primary) read layer. All dates are stored as TEXT (YYYY-MM-DD).
+# Market
 # ---------------------------------------------------------------------------
 
-def get_latest_trade_date_local(db):
+def get_latest_trade_date(db):
     row = db.execute(
         text("SELECT MAX(date) FROM ohlcv WHERE symbol <> 'N/A'")
     ).first()
-    return row[0] if row else None
+    if row and row[0]:
+        return row[0]
+    try:
+        return _neon_latest_trade_date()
+    except NeonUnavailable:
+        raise
 
 
-def get_latest_all_local(db):
-    """One row per symbol for the latest recorded session, using the stored prev_close."""
-    return db.execute(
-        text(
-            """
-            SELECT symbol, date, close, prev_close AS previous_close, volume, turnover,
-                   transactions, avg_120_days, week52_high, week52_low
-            FROM ohlcv
-            WHERE date = (SELECT MAX(date) FROM ohlcv WHERE symbol <> 'N/A')
-              AND symbol <> 'N/A'
-            ORDER BY symbol
-            """
-        )
-    ).all()
-
-
-def get_latest_local(db, symbol, limit=2):
-    return db.execute(
-        text(
-            """
-            SELECT date, open, high, low, close, vwap, volume, turnover,
-                   transactions, prev_close, avg_120_days, avg_180_days,
-                   week52_high, week52_low
-            FROM ohlcv
-            WHERE symbol = :symbol
-            ORDER BY date DESC
-            LIMIT :limit
-            """
-        ),
-        {"symbol": symbol, "limit": limit},
-    ).all()
-
-
-def get_breadth_local(db, date=None):
+def get_breadth(db, date=None):
     if date is None:
-        date = get_latest_trade_date_local(db)
-    if date is None:
-        return None
+        date = get_latest_trade_date(db)
     row = db.execute(
         text(
             """
@@ -208,42 +260,94 @@ def get_breadth_local(db, date=None):
                 COUNT(*) AS total
             FROM ohlcv
             WHERE date = :date AND close IS NOT NULL AND prev_close IS NOT NULL
-            """
+            """,
         ),
         {"date": date},
     ).first()
-    return {
-        "date": str(date),
-        "advancers": row.advancers or 0,
-        "decliners": row.decliners or 0,
-        "unchanged": row.unchanged or 0,
-        "at_52w_high": row.at_52w_high or 0,
-        "at_52w_low": row.at_52w_low or 0,
-        "above_avg120": row.above_avg120 or 0,
-        "above_avg180": row.above_avg180 or 0,
-        "total": row.total or 0,
-    }
+    if row is not None:
+        return {
+            "date": str(date),
+            "advancers": row.advancers or 0,
+            "decliners": row.decliners or 0,
+            "unchanged": row.unchanged or 0,
+            "at_52w_high": row.at_52w_high or 0,
+            "at_52w_low": row.at_52w_low or 0,
+            "above_avg120": row.above_avg120 or 0,
+            "above_avg180": row.above_avg180 or 0,
+            "total": row.total or 0,
+        }
+    try:
+        date = _neon_latest_trade_date() if date is None else date
+        rows = _fetch_all(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE close > prev_close)  AS advancers,
+                COUNT(*) FILTER (WHERE close < prev_close)  AS decliners,
+                COUNT(*) FILTER (WHERE close = prev_close)  AS unchanged,
+                COUNT(*) FILTER (WHERE close >= NULLIF(week52_high, 0)) AS at_52w_high,
+                COUNT(*) FILTER (WHERE close <= NULLIF(week52_low, 0))  AS at_52w_low,
+                COUNT(*) FILTER (WHERE close > avg_120_days) AS above_avg120,
+                COUNT(*) FILTER (WHERE close > avg_180_days) AS above_avg180,
+                COUNT(*)                                    AS total
+            FROM daily_price WHERE trade_date = %s AND close IS NOT NULL AND prev_close IS NOT NULL
+            """,
+            [date],
+        )
+        r = rows[0]
+        return {
+            "date": str(date),
+            "advancers": r[0],
+            "decliners": r[1],
+            "unchanged": r[2],
+            "at_52w_high": r[3],
+            "at_52w_low": r[4],
+            "above_avg120": r[5],
+            "above_avg180": r[6],
+            "total": r[7],
+        }
+    except NeonUnavailable:
+        raise
 
 
-def get_market_summary_local(db, date=None):
+def get_market_summary(db, date=None):
     if date:
-        return db.execute(
+        rows = db.execute(
             text("SELECT trade_date, label, value FROM market_summary WHERE trade_date = :date ORDER BY label"),
             {"date": date},
         ).all()
-    return db.execute(
-        text(
+    else:
+        rows = db.execute(
+            text(
+                """
+                SELECT trade_date, label, value FROM market_summary
+                WHERE trade_date = (SELECT MAX(trade_date) FROM market_summary)
+                ORDER BY label
+                """
+            )
+        ).all()
+    if rows:
+        return rows
+    try:
+        if date:
+            return _fetch_all(
+                "SELECT trade_date, label, value FROM market_summary WHERE trade_date = %s ORDER BY label",
+                [date],
+            )
+        return _fetch_all(
             """
             SELECT trade_date, label, value FROM market_summary
             WHERE trade_date = (SELECT MAX(trade_date) FROM market_summary)
             ORDER BY label
             """
         )
-    ).all()
+    except NeonUnavailable:
+        raise
 
 
-def get_indices_local(db):
-    return db.execute(
+# Canonical order: INDICES_COLUMNS (trade_date, index_name, open, high, low,
+# close, point_change, percent_change, turnover)
+def get_indices(db):
+    rows = db.execute(
         text(
             """
             SELECT trade_date, index_name, open, high, low, close,
@@ -253,9 +357,63 @@ def get_indices_local(db):
             """
         )
     ).all()
+    if rows:
+        return rows
+    try:
+        return _fetch_all(
+            """
+            SELECT trade_date, index_name, open, high, low, close,
+                   point_change, percent_change, turnover
+            FROM indices
+            ORDER BY trade_date, index_name
+            """
+        )
+    except NeonUnavailable:
+        raise
 
 
-def get_index_candles_local(db, index_name, start=None, end=None):
+def get_index_candles_range(db, index_name: str):
+    """Earliest and latest stored trade date for an index, or (None, None)."""
+    row = db.execute(
+        text(
+            "SELECT MIN(trade_date), MAX(trade_date) FROM indices "
+            "WHERE index_name = :index_name"
+        ),
+        {"index_name": index_name},
+    ).first()
+    return (row[0], row[1]) if row else (None, None)
+
+
+# Canonical order: (trade_date, open, high, low, close, point_change,
+# percent_change, turnover)
+def get_index_candles(db, index_name: str, start=None, end=None):
+    lo, hi = get_index_candles_range(db, index_name)
+    rows = _index_candles_local(db, index_name, start, end)
+    if not rows and (start is not None or end is not None) and lo is not None:
+        clamped_from, clamped_to = clamp_window(start, end, lo, hi)
+        if clamped_from is not None:
+            rows = _index_candles_local(db, index_name, clamped_from, clamped_to)
+    if lo is not None:
+        return rows
+    try:
+        sql = (
+            "SELECT trade_date, open, high, low, close, point_change, "
+            "percent_change, turnover FROM indices WHERE index_name = %s"
+        )
+        params = [index_name]
+        if start:
+            params.append(start)
+            sql += " AND trade_date >= %s"
+        if end:
+            params.append(end)
+            sql += " AND trade_date <= %s"
+        sql += " ORDER BY trade_date"
+        return _fetch_all(sql, params)
+    except NeonUnavailable:
+        raise
+
+
+def _index_candles_local(db, index_name, start=None, end=None):
     sql = (
         "SELECT trade_date, open, high, low, close, point_change, percent_change, turnover "
         "FROM indices WHERE index_name = :index_name"
@@ -271,7 +429,9 @@ def get_index_candles_local(db, index_name, start=None, end=None):
     return db.execute(text(sql), params).all()
 
 
-def get_index_summary_local(db):
+# Canonical order: (index_name, trade_date, close, point_change,
+# percent_change, turnover). Local data only.
+def get_index_summary(db):
     return db.execute(
         text(
             """
@@ -286,97 +446,131 @@ def get_index_summary_local(db):
     ).all()
 
 
-TOP_LOCAL_COLUMNS = {
-    "gainers": "t.close, t.change, t.change_percent",
-    "losers": "t.close, t.change, t.change_percent",
-    "turnovers": "t.turnover, t.ltp",
-    "tradedshares": "t.volume, t.ltp",
-    "transactions": "t.transactions, t.ltp",
-}
-
-
-def get_top_local(db, kind, date=None):
-    cols = TOP_LOCAL_COLUMNS.get(kind)
+# Canonical order: (trade_date, rank, symbol, company_name, *kind_fields,
+# ohlcv_open, ohlcv_high, ohlcv_low, ohlcv_close, ohlcv_volume,
+# ohlcv_turnover, ohlcv_prev_close) — 13 values
+def get_top(db, kind, date=None):
+    cols = TOP_KIND_COLUMNS.get(kind)
     if not cols:
-        return None
-    sql = (
-        f"SELECT t.trade_date, t.rank, t.symbol, t.company_name, {cols}, "
-        "o.open AS ohlcv_open, o.high AS ohlcv_high, o.low AS ohlcv_low, "
-        "o.close AS ohlcv_close, o.volume AS ohlcv_volume, o.turnover AS ohlcv_turnover, "
-        "o.prev_close AS ohlcv_prev_close "
-        f"FROM top_{kind} t "
-        "LEFT JOIN ohlcv o ON o.symbol = t.symbol AND o.date = t.trade_date "
-    )
-    params = {}
+        raise NeonUnavailable(f"unknown top table: {kind}")
+    kind_sql = ", ".join(f"t.{col}" for col in cols)
     if date:
-        sql += "WHERE t.trade_date = :date "
-        params["date"] = date
-    else:
-        sql += "WHERE t.trade_date = (SELECT MAX(trade_date) FROM top_{}) ".format(kind)
-    sql += "ORDER BY t.rank"
-    return db.execute(text(sql), params).all()
-
-
-def get_brokers_local(db, date=None):
-    if date:
-        return db.execute(
+        rows = db.execute(
             text(
-                """
-                SELECT trade_date, rank, broker_code, broker_name,
-                       purchase_amount, sales_amount, total_amount, difference
-                FROM top_brokers WHERE trade_date = :date ORDER BY rank
+                f"""
+                SELECT t.trade_date, t.rank, t.symbol, t.company_name, {kind_sql},
+                       o.open AS ohlcv_open, o.high AS ohlcv_high, o.low AS ohlcv_low,
+                       o.close AS ohlcv_close, o.volume AS ohlcv_volume,
+                       o.turnover AS ohlcv_turnover, o.prev_close AS ohlcv_prev_close
+                FROM top_{kind} t
+                LEFT JOIN ohlcv o ON o.symbol = t.symbol AND o.date = t.trade_date
+                WHERE t.trade_date = :date
+                ORDER BY t.rank
                 """
             ),
             {"date": date},
         ).all()
-    return db.execute(
-        text(
-            """
-            SELECT trade_date, rank, broker_code, broker_name,
-                   purchase_amount, sales_amount, total_amount, difference
-            FROM top_brokers
+    else:
+        rows = db.execute(
+            text(
+                f"""
+                SELECT t.trade_date, t.rank, t.symbol, t.company_name, {kind_sql},
+                       o.open AS ohlcv_open, o.high AS ohlcv_high, o.low AS ohlcv_low,
+                       o.close AS ohlcv_close, o.volume AS ohlcv_volume,
+                       o.turnover AS ohlcv_turnover, o.prev_close AS ohlcv_prev_close
+                FROM top_{kind} t
+                LEFT JOIN ohlcv o ON o.symbol = t.symbol AND o.date = t.trade_date
+                WHERE t.trade_date = (SELECT MAX(trade_date) FROM top_{kind})
+                ORDER BY t.rank
+                """
+            )
+        ).all()
+    if rows:
+        return rows
+    try:
+        if date:
+            return _fetch_all(
+                f"""SELECT t.trade_date, t.rank, t.symbol, t.company_name, {kind_sql},
+                       o.open, o.high, o.low, o.close, o.volume, o.turnover, o.prev_close
+                    FROM top_{kind} t
+                    LEFT JOIN daily_price o ON o.symbol = t.symbol AND o.trade_date = t.trade_date
+                    WHERE t.trade_date = %s ORDER BY t.rank""",
+                [date],
+            )
+        return _fetch_all(
+            f"""SELECT t.trade_date, t.rank, t.symbol, t.company_name, {kind_sql},
+                   o.open, o.high, o.low, o.close, o.volume, o.turnover, o.prev_close
+                FROM top_{kind} t
+                LEFT JOIN daily_price o ON o.symbol = t.symbol AND o.trade_date = t.trade_date
+                WHERE t.trade_date = (SELECT MAX(trade_date) FROM top_{kind})
+                ORDER BY t.rank"""
+        )
+    except NeonUnavailable:
+        raise
+
+
+# Canonical order: BROKERS_COLUMNS
+def get_brokers(db, date=None):
+    if date:
+        rows = db.execute(
+            text(
+                f"""
+                SELECT {", ".join(BROKERS_COLUMNS)} FROM top_brokers
+                WHERE trade_date = :date ORDER BY rank
+                """
+            ),
+            {"date": date},
+        ).all()
+    else:
+        rows = db.execute(
+            text(
+                f"""
+                SELECT {", ".join(BROKERS_COLUMNS)} FROM top_brokers
+                WHERE trade_date = (SELECT MAX(trade_date) FROM top_brokers)
+                ORDER BY rank
+                """
+            )
+        ).all()
+    if rows:
+        return rows
+    try:
+        if date:
+            return _fetch_all(
+                f"""
+                SELECT {", ".join(BROKERS_COLUMNS)} FROM top_brokers
+                WHERE trade_date = %s ORDER BY rank
+                """,
+                [date],
+            )
+        return _fetch_all(
+            f"""
+            SELECT {", ".join(BROKERS_COLUMNS)} FROM top_brokers
             WHERE trade_date = (SELECT MAX(trade_date) FROM top_brokers)
             ORDER BY rank
             """
         )
-    ).all()
+    except NeonUnavailable:
+        raise
 
 
-def get_broker_history_local(db):
-    return db.execute(
+# Canonical order: BROKER_HISTORY_COLUMNS
+def get_broker_history(db):
+    rows = db.execute(
         text(
-            """
-            SELECT trade_date, broker_code, broker_name,
-                   purchase_amount, sales_amount, difference
-            FROM top_brokers ORDER BY trade_date, broker_code
+            f"""
+            SELECT {", ".join(BROKER_HISTORY_COLUMNS)} FROM top_brokers
+            ORDER BY trade_date, broker_code
             """
         )
     ).all()
-
-
-def get_scanner_local(db, type_, limit=100, min_turnover=None):
-    date = get_latest_trade_date_local(db)
-    if date is None:
-        return None
-    clauses = {
-        "breakout52": "close >= NULLIF(week52_high, 0)",
-        "near_high52": "NULLIF(week52_high, 0) IS NOT NULL AND close >= NULLIF(week52_high, 0) * 0.98",
-        "above_avg120": "NULLIF(avg_120_days, 0) IS NOT NULL AND close > NULLIF(avg_120_days, 0)",
-        "below_avg180": "NULLIF(avg_180_days, 0) IS NOT NULL AND close < NULLIF(avg_180_days, 0)",
-        "liquidity": "turnover IS NOT NULL",
-    }
-    cond = clauses.get(type_)
-    if not cond:
-        return None
-    sql = (
-        "SELECT symbol, close, prev_close, volume, turnover, transactions, "
-        "NULLIF(avg_120_days, 0), NULLIF(avg_180_days, 0), NULLIF(week52_high, 0), NULLIF(week52_low, 0) "
-        "FROM ohlcv WHERE date = :date AND close IS NOT NULL AND " + cond
-    )
-    params = {"date": date}
-    if min_turnover is not None:
-        params["min_turnover"] = min_turnover
-        sql += " AND turnover >= :min_turnover"
-    sql += " ORDER BY turnover DESC LIMIT :limit"
-    params["limit"] = limit
-    return db.execute(text(sql), params).all()
+    if rows:
+        return rows
+    try:
+        return _fetch_all(
+            f"""
+            SELECT {", ".join(BROKER_HISTORY_COLUMNS)} FROM top_brokers
+            ORDER BY trade_date, broker_code
+            """
+        )
+    except NeonUnavailable:
+        raise

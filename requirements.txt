@@ -5,5 +5,5 @@ uvicorn
 fastapi
 sqlalchemy
 pydantic
-httpx
+psycopg
 python-dotenv

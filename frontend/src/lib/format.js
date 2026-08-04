@@ -50,10 +50,3 @@ export function fmtPct(value) {
 export function fmtPts(value) {
   return value == null ? "–" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
 }
-
-export function pctTone(value) {
-  if (value == null) return "";
-  if (value > 0) return "up";
-  if (value < 0) return "down";
-  return "flat";
-}

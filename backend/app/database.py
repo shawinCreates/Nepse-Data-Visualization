@@ -128,6 +128,42 @@ MARKET_TABLES = {
 }
 
 
+# Canonical column orders shared by the SQLite and Neon read layers
+# (app.crud, app.neon, backend/scripts/sync_neon_to_sqlite.py).
+# Rows returned by crud functions are tuples in these orders regardless
+# of which backend served the query.
+OHLCV_COLUMNS = [
+    "symbol", "date", "open", "high", "low", "close", "volume", "turnover",
+    "vwap", "prev_close", "transactions", "avg_120_days", "avg_180_days",
+    "week52_high", "week52_low",
+]
+
+INDICES_COLUMNS = [
+    "trade_date", "index_name", "open", "high", "low", "close",
+    "point_change", "percent_change", "turnover",
+]
+
+MARKET_SUMMARY_COLUMNS = ["trade_date", "label", "value"]
+
+BROKERS_COLUMNS = [
+    "trade_date", "rank", "broker_code", "broker_name",
+    "purchase_amount", "sales_amount", "total_amount", "difference",
+]
+
+BROKER_HISTORY_COLUMNS = [
+    "trade_date", "broker_code", "broker_name",
+    "purchase_amount", "sales_amount", "difference",
+]
+
+TOP_KIND_COLUMNS = {
+    "gainers": ["close", "change", "change_percent"],
+    "losers": ["close", "change", "change_percent"],
+    "turnovers": ["turnover", "ltp"],
+    "tradedshares": ["volume", "ltp"],
+    "transactions": ["transactions", "ltp"],
+}
+
+
 def init_sqlite():
     """Create missing market tables and backfill missing ohlcv columns."""
     with engine.begin() as conn:

@@ -18,7 +18,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.database import SessionLocal, engine, DB_PATH, init_sqlite  # noqa: E402
+from app.database import (
+    BROKERS_COLUMNS,
+    INDICES_COLUMNS,
+    MARKET_SUMMARY_COLUMNS,
+    OHLCV_COLUMNS,
+    TOP_KIND_COLUMNS,
+    SessionLocal,
+    engine,
+    DB_PATH,
+    init_sqlite,
+)  # noqa: E402
 from app.models import DailyPrice  # noqa: E402
 from app.neon import (  # noqa: E402
     NeonUnavailable,
@@ -34,14 +44,10 @@ from app.neon import (  # noqa: E402
 BATCH_SIZE = 5000
 OVERLAP_DAYS = 5
 
-PRICE_UPSERT_SQL = """
-INSERT OR REPLACE INTO ohlcv (
-    symbol, date, open, high, low, close, volume, turnover,
-    vwap, prev_close, transactions, avg_120_days, avg_180_days,
-    week52_high, week52_low
+PRICE_UPSERT_SQL = (
+    f"INSERT OR REPLACE INTO ohlcv ({', '.join(OHLCV_COLUMNS)}) "
+    f"VALUES ({', '.join(['?'] * len(OHLCV_COLUMNS))})"
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-"""
 
 
 def sync_prices(full: bool):
@@ -125,30 +131,24 @@ def sync_market_tables():
     tables = {
         "indices": (
             get_all_indices(),
-            "INSERT OR REPLACE INTO indices (trade_date, index_name, open, high, low, close, point_change, percent_change, turnover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT OR REPLACE INTO indices ({', '.join(INDICES_COLUMNS)}) VALUES ({', '.join(['?'] * len(INDICES_COLUMNS))})",
         ),
         "market_summary": (
             get_all_market_summary(),
-            "INSERT OR REPLACE INTO market_summary (trade_date, label, value) VALUES (?, ?, ?)",
+            f"INSERT OR REPLACE INTO market_summary ({', '.join(MARKET_SUMMARY_COLUMNS)}) VALUES ({', '.join(['?'] * len(MARKET_SUMMARY_COLUMNS))})",
         ),
     }
-    top_columns = {
-        "top_gainers": "close, change, change_percent",
-        "top_losers": "close, change, change_percent",
-        "top_turnovers": "turnover, ltp",
-        "top_tradedshares": "volume, ltp",
-        "top_transactions": "transactions, ltp",
-    }
-    for table, cols in top_columns.items():
-        full_cols = f"trade_date, rank, symbol, company_name, {cols}"
-        placeholders = ", ".join(["?"] * (4 + len(cols.split(", "))))
+    for kind, cols in TOP_KIND_COLUMNS.items():
+        table = f"top_{kind}"
+        full_cols = f"trade_date, rank, symbol, company_name, {', '.join(cols)}"
+        placeholders = ", ".join(["?"] * (4 + len(cols)))
         tables[table] = (
             get_all_top(table),
             f"INSERT OR REPLACE INTO {table} ({full_cols}) VALUES ({placeholders})",
         )
     tables["top_brokers"] = (
         get_all_brokers(),
-        "INSERT OR REPLACE INTO top_brokers (trade_date, rank, broker_code, broker_name, purchase_amount, sales_amount, total_amount, difference) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        f"INSERT OR REPLACE INTO top_brokers ({', '.join(BROKERS_COLUMNS)}) VALUES ({', '.join(['?'] * len(BROKERS_COLUMNS))})",
     )
 
     conn = engine.raw_connection()
