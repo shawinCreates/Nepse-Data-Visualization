@@ -13,11 +13,13 @@ const PERIODS = [
   { multiplier: 1, timespan: "month", text: "1M" },
 ];
 
-function KlineProChart({ symbol, watermark = "SmartChart", onChartReady, isIndex = false, indexNames = [], theme = "dark" }) {
+function KlineProChart({ symbol, watermark = "SmartChart", onChartReady, onPeriodChange, isIndex = false, indexNames = [], theme = "dark" }) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const onChartReadyRef = useRef(onChartReady);
   onChartReadyRef.current = onChartReady;
+  const onPeriodChangeRef = useRef(onPeriodChange);
+  onPeriodChangeRef.current = onPeriodChange;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -36,7 +38,11 @@ function KlineProChart({ symbol, watermark = "SmartChart", onChartReady, isIndex
       drawingBarVisible: true,
       mainIndicators: [],
       subIndicators: isIndex ? [] : ["VOL"],
-      datafeed: createDatafeed({ isIndex, indexNames }),
+      datafeed: createDatafeed({
+        isIndex,
+        indexNames,
+        onPeriodChange: (timespan) => onPeriodChangeRef.current?.(timespan),
+      }),
     });
     chartRef.current = chart;
     let timer = null;

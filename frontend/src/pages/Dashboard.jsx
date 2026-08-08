@@ -17,6 +17,7 @@ import {
   Info,
   Money,
   ShieldCheck,
+  Sparkle,
   Storefront,
   TrendDown,
   TrendUp,
@@ -25,6 +26,7 @@ import {
 } from "@phosphor-icons/react";
 
 import { API_BASE_URL } from "../api/config";
+import AiPanel from "../components/AiPanel";
 import {
   fmtCompact,
   fmtInt,
@@ -306,7 +308,7 @@ function SessionStrip({ date, gainers, losers }) {
 /* Hero                                                                */
 /* ------------------------------------------------------------------ */
 
-function Hero({ derived }) {
+function Hero({ derived, onDigest }) {
   const navigate = useNavigate();
   const { last, prevClose, change, pct, series } = derived;
   const up = (pct ?? 0) >= 0;
@@ -357,14 +359,25 @@ function Hero({ derived }) {
       <div className="hero__spark">
         <Sparkline bars={series} gradientId="dash-spark" />
       </div>
-      <button
-        type="button"
-        className="hero__chart"
-        onClick={() => navigate(`/chart?symbol=${encodeURIComponent("NEPSE Index")}`)}
-        aria-label="Open NEPSE Index chart"
-      >
-        Open chart
-      </button>
+      <div className="hero__actions">
+        <button
+          type="button"
+          className="hero__digest"
+          onClick={onDigest}
+          title="AI market digest"
+        >
+          <Sparkle size={13} weight="fill" aria-hidden="true" />
+          AI digest
+        </button>
+        <button
+          type="button"
+          className="hero__chart"
+          onClick={() => navigate(`/chart?symbol=${encodeURIComponent("NEPSE Index")}`)}
+          aria-label="Open NEPSE Index chart"
+        >
+          Open chart
+        </button>
+      </div>
     </section>
   );
 }
@@ -644,6 +657,122 @@ function DashFooter() {
   );
 }
 
+function StructureWidgets() {
+  const navigate = useNavigate();
+  const reveal = useRevealVariants();
+  const [breadth, setBreadth] = useState(null);
+  const [circuit, setCircuit] = useState(null);
+  const [leaders, setLeaders] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const [b, c, l] = await Promise.all([
+          fetch(`${API_BASE_URL}/structure/breadth`).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${API_BASE_URL}/structure/circuit`).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${API_BASE_URL}/structure/score?view=top&limit=5`).then((r) => (r.ok ? r.json() : null)),
+        ]);
+        if (!cancelled) {
+          setBreadth(b);
+          setCircuit(c);
+          setLeaders(l);
+        }
+      } catch {
+        if (!cancelled) {
+          setBreadth(null);
+          setCircuit(null);
+          setLeaders(null);
+        }
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <>
+      <Reveal className="col-5" variants={reveal}>
+        <section className="panel str-panel">
+          <h3 className="panel__title">Market breadth</h3>
+          {breadth ? (
+            <div className="str-breadth">
+              <div className="str-breadth__row">
+                <span className="str-breadth__num mkt-text--up">{breadth.advancers}</span>
+                <span className="str-breadth__label">advancers</span>
+                <span className="str-breadth__num mkt-text--down">{breadth.decliners}</span>
+                <span className="str-breadth__label">decliners</span>
+                <span className="str-breadth__num">{breadth.unchanged}</span>
+                <span className="str-breadth__label">flat</span>
+              </div>
+              <div className="str-breadth__bar" aria-hidden="true">
+                <span
+                  className="str-breadth__fill str-breadth__fill--up"
+                  style={{ width: `${breadth.advancers / (breadth.advancers + Math.max(breadth.decliners, 1)) * 100}%` }}
+                />
+              </div>
+              <p className="str-breadth__note">
+                net advance {breadth.net_advance >= 0 ? "+" : ""}{breadth.net_advance}
+                {" · "}
+                {breadth.near_52w_high} symbols within 5% of 52-week high
+              </p>
+            </div>
+          ) : (
+            <p className="str-empty">breadth unavailable</p>
+          )}
+        </section>
+      </Reveal>
+
+      <Reveal className="col-4" variants={reveal}>
+        <section className="panel str-panel">
+          <h3 className="panel__title">Top SmartChart scores</h3>
+          {leaders && leaders.rows.length > 0 ? (
+            <ul className="str-list">
+              {leaders.rows.map((r) => (
+                <li
+                  key={r.symbol}
+                  className="str-row"
+                  onClick={() => navigate(`/chart?symbol=${encodeURIComponent(r.symbol)}&kind=stock`)}
+                >
+                  <span className="str-row__sym">{r.symbol}</span>
+                  <span className="str-row__val">{r.score?.toFixed(0)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="str-empty">no scores yet</p>
+          )}
+        </section>
+      </Reveal>
+
+      <Reveal className="col-12" variants={reveal}>
+        <section className="panel str-panel">
+          <h3 className="panel__title">Circuit watch</h3>
+          {circuit && circuit.symbols.length > 0 ? (
+            <div className="str-chip-row">
+              {circuit.symbols.slice(0, 12).map((c) => (
+                <button
+                  key={c.symbol}
+                  type="button"
+                  className="str-chip"
+                  onClick={() => navigate(`/chart?symbol=${encodeURIComponent(c.symbol)}&kind=stock`)}
+                >
+                  <span className="str-chip__sym">{c.symbol}</span>
+                  <span className="str-chip__chg">{c.change_pct != null ? `${c.change_pct.toFixed(1)}%` : "–"}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="str-empty">no circuit-locked sessions today</p>
+          )}
+        </section>
+      </Reveal>
+    </>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Dashboard                                                           */
 /* ------------------------------------------------------------------ */
@@ -651,6 +780,7 @@ function DashFooter() {
 function Dashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [aiOpen, setAiOpen] = useState(false);
   const reveal = useRevealVariants();
 
   useEffect(() => {
@@ -794,7 +924,7 @@ function Dashboard() {
           variants={{ hidden: {}, show: { transition: { staggerChildren: 0.045 } } }}
         >
           <Reveal className="col-12" variants={reveal}>
-            <Hero derived={derived} />
+            <Hero derived={derived} onDigest={() => setAiOpen(true)} />
           </Reveal>
           <Reveal className="col-12" variants={reveal}>
             <ReadoutRail derived={derived} />
@@ -837,8 +967,18 @@ function Dashboard() {
           </Reveal>
         </motion.div>
 
+        <StructureWidgets />
+
         <DashFooter />
       </div>
+
+      {aiOpen && (
+        <div className="ord-backdrop" onClick={() => setAiOpen(false)}>
+          <div className="ai-panel-wrap" onClick={(e) => e.stopPropagation()}>
+            <AiPanel mode="digest" onClose={() => setAiOpen(false)} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

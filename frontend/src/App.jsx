@@ -1,9 +1,11 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
-import { motion } from "framer-motion";
-import { Moon, Sun } from "@phosphor-icons/react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Check, Moon, Sun, X } from "@phosphor-icons/react";
 
 import Dashboard from "./pages/Dashboard";
+import Portfolio from "./pages/Portfolio";
+import Screener from "./pages/Screener";
 import BrandMark from "./components/BrandMark";
 import { API_BASE_URL } from "./api/config";
 import { ThemeProvider, useTheme } from "./theme";
@@ -11,6 +13,52 @@ import { ThemeProvider, useTheme } from "./theme";
 const Charts = lazy(() => import("./pages/Charts"));
 
 const STATUS_INTERVAL = 60_000;
+const ALERT_CHECK_INTERVAL = 45_000;
+
+function AlertToasts({ toasts, onClose, onCopy }) {
+  return (
+    <div className="app-toasts" role="region" aria-live="polite">
+      <AnimatePresence>
+        {toasts.map((t) => (
+          <motion.div
+            key={t.id}
+            className="app-toast"
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
+          >
+            <div className="app-toast__head">
+              <span className={`app-toast__side app-toast__side--${t.side}`}>{t.side.toUpperCase()}</span>
+              <span className="app-toast__title">
+                {t.symbol} target reached · {t.price}
+              </span>
+              <button type="button" className="app-toast__close" onClick={() => onClose(t.id)} aria-label="Dismiss">
+                <X size={12} />
+              </button>
+            </div>
+            {t.copied ? (
+              <p className="app-toast__body app-toast__body--ok">
+                <Check size={12} weight="bold" /> order card copied
+              </p>
+            ) : (
+              <p className="app-toast__body">
+                Price reached your {t.side} target. Open the TMS order card,
+                paste it into your broker, and submit manually.
+              </p>
+            )}
+            <div className="app-toast__foot">
+              <button type="button" className="app-toast__btn" onClick={() => onCopy(t)}>
+                {t.copied ? "Copied" : "Copy order card"}
+              </button>
+              <span className="app-toast__hint">verify in TMS before submitting</span>
+            </div>
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}
 
 function NotFound() {
   return (
@@ -62,6 +110,8 @@ function AppLink({ to, end = false, children }) {
 
 function AppInner() {
   const [apiStatus, setApiStatus] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const knownTriggeredRef = useRef(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -81,6 +131,63 @@ function AppInner() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/orders/alerts/check`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const fresh = (data.triggered || []).filter((id) => !knownTriggeredRef.current.has(id));
+        if (fresh.length === 0) return;
+        const cards = await Promise.all(
+          fresh.map(async (id) => {
+            try {
+              const cardRes = await fetch(`${API_BASE_URL}/orders/alerts/${id}/card`);
+              return cardRes.ok ? await cardRes.json() : { id, symbol: "", side: "", price: "", text: "" };
+            } catch {
+              return { id, symbol: "", side: "", price: "", text: "" };
+            }
+          })
+        );
+        if (cancelled) return;
+        for (const c of cards) knownTriggeredRef.current.add(c.id);
+        setToasts((prev) => [
+          ...prev.slice(-2),
+          ...cards
+            .filter((c) => c.id)
+            .map((c) => ({
+              id: c.id,
+              symbol: c.symbol,
+              side: c.side,
+              price: c.price != null ? `Rs ${c.price.toLocaleString("en-US")}` : "",
+              text: c.text,
+              copied: false,
+            })),
+        ]);
+      } catch {
+        /* API offline — skip this pass */
+      }
+    };
+    check();
+    const timer = setInterval(check, ALERT_CHECK_INTERVAL);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const copyOrderCard = async (id) => {
+    const toast = toasts.find((t) => t.id === id);
+    if (!toast) return;
+    try {
+      await navigator.clipboard.writeText(toast.text);
+      setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, copied: true } : t)));
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+
   const statusLabel = apiStatus === "live" ? "API OK" : apiStatus === "offline" ? "OFFLINE" : "…";
   const statusClass =
     apiStatus === "live" ? "app-status--ok" : apiStatus === "offline" ? "app-status--offline" : "";
@@ -99,6 +206,8 @@ function AppInner() {
           <div className="app-nav__links">
             <AppLink to="/" end>Dashboard</AppLink>
             <AppLink to="/chart">Charts</AppLink>
+            <AppLink to="/portfolio">Portfolio</AppLink>
+            <AppLink to="/screener">Screener</AppLink>
           </div>
           <span className="app-nav__spacer" />
           <ThemeToggle />
@@ -112,10 +221,17 @@ function AppInner() {
             <Routes>
               <Route path="/" element={<Dashboard />} />
               <Route path="/chart" element={<Charts />} />
+              <Route path="/portfolio" element={<Portfolio />} />
+              <Route path="/screener" element={<Screener />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
         </main>
+        <AlertToasts
+          toasts={toasts}
+          onClose={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+          onCopy={copyOrderCard}
+        />
       </div>
     </BrowserRouter>
   );

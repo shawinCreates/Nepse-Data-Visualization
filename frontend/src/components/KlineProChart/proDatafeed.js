@@ -106,7 +106,7 @@ function getStockSymbolList() {
   return stockSymbolsPromise;
 }
 
-export function createDatafeed({ isIndex = false, indexNames = [] } = {}) {
+export function createDatafeed({ isIndex = false, indexNames = [], onPeriodChange } = {}) {
   const candlesUrl = (ticker, params) =>
     isIndex
       ? `${API_BASE_URL}/market/indices/${encodeURIComponent(ticker)}/candles?${params}`
@@ -119,6 +119,7 @@ export function createDatafeed({ isIndex = false, indexNames = [] } = {}) {
   let deliveredSymbol = null;
   let deliveredTimespan = null;
   let deliveredSet = null;
+  let lastPeriodTimespan = null;
 
   return {
     async searchSymbols(search = "") {
@@ -138,6 +139,15 @@ export function createDatafeed({ isIndex = false, indexNames = [] } = {}) {
     },
 
     async getHistoryKLineData(symbol, period, from, to) {
+      if (
+        lastPeriodTimespan !== null &&
+        period.timespan !== lastPeriodTimespan &&
+        typeof onPeriodChange === "function"
+      ) {
+        onPeriodChange(period.timespan);
+      }
+      lastPeriodTimespan = period.timespan;
+
       if (deliveredSymbol !== symbol.ticker || deliveredTimespan !== period.timespan) {
         // New symbol or period: the widget replaces its data (applyNewData),
         // so the delivered set restarts with this request.

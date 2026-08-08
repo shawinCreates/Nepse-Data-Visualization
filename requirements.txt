@@ -7,3 +7,4 @@ sqlalchemy
 pydantic
 psycopg
 python-dotenv
+google-genai

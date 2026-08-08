@@ -125,6 +125,72 @@ MARKET_TABLES = {
             PRIMARY KEY (trade_date, rank)
         )
     """,
+    "holdings": """
+        CREATE TABLE IF NOT EXISTS holdings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            quantity REAL NOT NULL,
+            avg_price REAL NOT NULL,
+            buy_date TEXT,
+            note TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """,
+    "order_alerts": """
+        CREATE TABLE IF NOT EXISTS order_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+            target_price REAL NOT NULL,
+            quantity REAL,
+            near_pct REAL NOT NULL DEFAULT 1.0,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active','triggered','dismissed')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            triggered_at TEXT,
+            trigger_price REAL
+        )
+    """,
+    "ai_cache": """
+        CREATE TABLE IF NOT EXISTS ai_cache (
+            cache_key TEXT PRIMARY KEY,
+            result TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """,
+    "screener_cache": """
+        CREATE TABLE IF NOT EXISTS screener_cache (
+            cache_key TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """,
+    "patterns": """
+        CREATE TABLE IF NOT EXISTS patterns (
+            symbol TEXT NOT NULL,
+            interval TEXT NOT NULL,
+            scan_date TEXT NOT NULL,
+            start_bar INTEGER NOT NULL,
+            end_bar INTEGER NOT NULL,
+            start_date TEXT,
+            end_date TEXT,
+            pattern_type TEXT,
+            pair TEXT,
+            width INTEGER,
+            size_pct REAL,
+            upper_slope REAL,
+            lower_slope REAL,
+            error_pct REAL,
+            breakout_side TEXT,
+            breakout_date TEXT,
+            rv REAL,
+            circuit_flagged INTEGER,
+            gap_flagged INTEGER,
+            confidence REAL,
+            pivots_json TEXT,
+            PRIMARY KEY (symbol, interval, start_bar, end_bar)
+        )
+    """,
 }
 
 
