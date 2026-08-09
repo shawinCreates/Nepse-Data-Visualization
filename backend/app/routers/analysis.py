@@ -51,7 +51,7 @@ def analyze_symbol(db, symbol: str):
 
     sr, pivots = support_resistance(h, l, c)
     score = smartchart_score(i)
-    signals = signals_for(i, patterns=[], sr=sr)
+    signals = signals_for(i, sr=sr)
     risk = entry_risk(i, sr)
     return {
         "symbol": symbol.upper(),

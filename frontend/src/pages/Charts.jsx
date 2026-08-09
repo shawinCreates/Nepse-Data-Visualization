@@ -3,23 +3,9 @@ import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 
 import KlineProChart from "../components/KlineProChart";
-import AcpSettings from "../components/KlineProChart/AcpSettings";
-import AiPanel from "../components/AiPanel";
 import AnalysisPanel from "../components/AnalysisPanel";
 import OrderPanel from "../components/OrderPanel";
 import { getFullBars } from "../components/KlineProChart/proDatafeed";
-import { isIndicatorOn, onIndicatorToggle } from "../components/KlineProChart/proChartBridge";
-import {
-  clearPatternOverlays,
-  loadAcpSettings,
-  PATTERN_INTERVALS,
-  renderPatternOverlays,
-  saveAcpSettings,
-} from "../components/KlineProChart/patternOverlays";
-import {
-  clearWaveOverlay,
-  renderWaveOverlay,
-} from "../components/KlineProChart/waveOverlays";
 import { API_BASE_URL } from "../api/config";
 import { fmtCompact, fmtNumber } from "../lib/format";
 import { useTheme } from "../theme";
@@ -63,13 +49,8 @@ function Charts() {
   const [loading, setLoading] = useState(true);
   const [searchParams] = useSearchParams();
   const [chart, setChart] = useState(null);
-  const [period, setPeriod] = useState("day");
-  const [acpOn, setAcpOn] = useState(false);
-  const [ewOn, setEwOn] = useState(localStorage.getItem("smartchart.ew") === "1");
-  const [acpSettings, setAcpSettings] = useState(() => loadAcpSettings());
-  const [acpPanelOpen, setAcpPanelOpen] = useState(false);
+  const [, setPeriod] = useState("day");
   const [ordersOpen, setOrdersOpen] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
   const [anaOpen, setAnaOpen] = useState(false);
   const prevCloseIdRef = useRef(null);
 
@@ -234,79 +215,6 @@ function Charts() {
       });
     }
   }, [stats, symbol, chart]);
-
-  useEffect(() => {
-    if (!chart) return;
-    // Sync with the widget's own indicator picker: the "ACP" indicator is a
-    // stand-in for the overlay toggle, so both the header button and the
-    // picker control the same state (proChartBridge reports create/remove).
-    setAcpOn(isIndicatorOn(chart, "ACP"));
-    const report = (name, on) => {
-      if (name === "ACP") setAcpOn(on);
-      if (name === "EW") {
-        setEwOn(on);
-        try {
-          localStorage.setItem("smartchart.ew", on ? "1" : "0");
-        } catch {
-          // ignore persistence errors
-        }
-      }
-    };
-    const unsubscribe = onIndicatorToggle(report);
-    return unsubscribe;
-  }, [chart]);
-
-  useEffect(() => {
-    if (!chart) return;
-    if (!acpOn || kind !== "stock") {
-      clearPatternOverlays(chart);
-      return;
-    }
-    renderPatternOverlays(chart, {
-      symbol,
-      interval: PATTERN_INTERVALS[period] || "1D",
-      theme,
-      settings: acpSettings,
-    });
-  }, [chart, acpOn, kind, symbol, period, theme, acpSettings]);
-
-  useEffect(() => {
-    if (!chart) return;
-    if (!ewOn || kind !== "stock") {
-      clearWaveOverlay(chart);
-      return;
-    }
-    renderWaveOverlay(chart, {
-      symbol,
-      interval: PATTERN_INTERVALS[period] === "1M" ? "1W" : PATTERN_INTERVALS[period] || "1D",
-      theme,
-    });
-  }, [chart, ewOn, kind, symbol, period, theme]);
-
-  const toggleEw = () => {
-    if (!chart) return;
-    const next = !ewOn;
-    setEwOn(next);
-    try {
-      localStorage.setItem("smartchart.ew", next ? "1" : "0");
-    } catch {
-      // ignore persistence errors
-    }
-    if (next) {
-      chart.createIndicator({ name: "EW" });
-    } else {
-      chart.removeIndicator("candle_pane", "EW");
-    }
-  };
-
-  const toggleAcp = () => {
-    if (!chart) return;
-    if (acpOn) {
-      chart.removeIndicator("candle_pane", "ACP");
-    } else {
-      chart.createIndicator({ name: "ACP" });
-    }
-  };
 
   useEffect(() => {
     try {
@@ -479,59 +387,32 @@ function Charts() {
             </div>
           )}
 
-          <div className="pro-header__acp">
-            {kind === "stock" && (
+          {kind === "stock" && (
+            <div className="pro-header__tools">
               <button
                 type="button"
-                className={`acp-toggle ai-toggle${aiOpen ? " ai-toggle--on" : ""}`}
-                onClick={() => setAiOpen((o) => !o)}
-                title="AI insight"
+                className={`pro-tool-btn${ordersOpen ? " pro-tool-btn--on" : ""}`}
+                onClick={() => setOrdersOpen((o) => !o)}
+                aria-expanded={ordersOpen}
+                aria-pressed={ordersOpen}
+                title="Open order target panel"
               >
-                AI
+                TARGETS
               </button>
-            )}
-            <button
-              type="button"
-              className={`ord-toggle${ordersOpen ? " ord-toggle--on" : ""}`}
-              onClick={() => setOrdersOpen((o) => !o)}
-              title="Order targets"
-            >
-              TARGETS
-            </button>
-            <button
-              type="button"
-              className={`acp-toggle${acpOn ? " acp-toggle--on" : ""}`}
-              onClick={toggleAcp}
-              title="Toggle ACP pattern overlay"
-            >
-              ACP
-            </button>
-            <button
-              type="button"
-              className={`acp-toggle${anaOpen ? " acp-toggle--on" : ""}`}
-              onClick={() => setAnaOpen((o) => !o)}
-              title="Technical analysis: score, signals, S/R"
-            >
-              ANA
-            </button>
-            <button
-              type="button"
-              className={`acp-toggle${ewOn ? " acp-toggle--on" : ""}`}
-              onClick={toggleEw}
-              title="Toggle Elliott Wave count overlay"
-            >
-              EW
-            </button>
-            <button
-              type="button"
-              className="acp-gear"
-              onClick={() => setAcpPanelOpen(true)}
-              title="ACP settings"
-              aria-label="ACP settings"
-            >
-              ⚙
-            </button>
-          </div>
+              <button
+                type="button"
+                className={`pro-tool-btn${anaOpen ? " pro-tool-btn--on" : ""}`}
+                onClick={() => setAnaOpen((o) => !o)}
+                aria-expanded={anaOpen}
+                aria-pressed={anaOpen}
+                title="Open analysis panel: score, signals, S/R"
+              >
+                Analysis Panel
+              </button>
+
+              <span className="pro-tools__divider" aria-hidden="true" />
+            </div>
+          )}
         </header>
 
         <div className="pro-chart-wrap">
@@ -560,43 +441,10 @@ function Charts() {
         </div>
       )}
 
-      {aiOpen && kind === "stock" && (
-        <div className="ord-backdrop" onClick={() => setAiOpen(false)}>
-          <div className="ai-panel-wrap" onClick={(e) => e.stopPropagation()}>
-            <AiPanel mode="symbol" symbol={symbol} onClose={() => setAiOpen(false)} />
-          </div>
-        </div>
-      )}
-
       {anaOpen && kind === "stock" && (
         <div className="ord-backdrop" onClick={() => setAnaOpen(false)}>
           <div className="an-panel-wrap" onClick={(e) => e.stopPropagation()}>
             <AnalysisPanel symbol={symbol} onClose={() => setAnaOpen(false)} />
-          </div>
-        </div>
-      )}
-
-      {acpPanelOpen && (
-        <div className="acp-settings-backdrop" onClick={() => setAcpPanelOpen(false)}>
-          <div className="acp-settings-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="acp-settings-panel__head">
-              <h3 className="acp-settings-panel__title">ACP Detection Settings</h3>
-              <button
-                type="button"
-                className="acp-settings-panel__close"
-                onClick={() => setAcpPanelOpen(false)}
-                aria-label="Close"
-              >
-                ×
-              </button>
-            </div>
-            <AcpSettings
-              settings={acpSettings}
-              onChange={(next) => {
-                setAcpSettings(next);
-                saveAcpSettings(next);
-              }}
-            />
           </div>
         </div>
       )}

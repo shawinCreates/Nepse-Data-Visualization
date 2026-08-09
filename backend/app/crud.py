@@ -429,13 +429,13 @@ def _index_candles_local(db, index_name, start=None, end=None):
     return db.execute(text(sql), params).all()
 
 
-# Canonical order: (index_name, trade_date, close, point_change,
-# percent_change, turnover). Local data only.
+# Canonical order: (index_name, trade_date, open, high, low, close,
+# point_change, percent_change, turnover). Local data only.
 def get_index_summary(db):
     return db.execute(
         text(
             """
-            SELECT index_name, trade_date, close, point_change, percent_change, turnover
+            SELECT index_name, trade_date, open, high, low, close, point_change, percent_change, turnover
             FROM indices
             WHERE (index_name, trade_date) IN (
                 SELECT index_name, MAX(trade_date) FROM indices GROUP BY index_name

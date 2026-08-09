@@ -4,12 +4,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import init_sqlite
-from .routers import ai
 from .routers import analysis
 from .routers import candles
 from .routers import market
 from .routers import orders
-from .routers import patterns
 from .routers import portfolio
 from .routers import screener
 from .routers import structure
@@ -37,10 +35,8 @@ app.add_middleware(
 app.include_router(stocks.router)
 app.include_router(candles.router)
 app.include_router(market.router)
-app.include_router(patterns.router)
 app.include_router(portfolio.router)
 app.include_router(orders.router)
-app.include_router(ai.router)
 app.include_router(analysis.router)
 app.include_router(screener.router)
 app.include_router(structure.router)

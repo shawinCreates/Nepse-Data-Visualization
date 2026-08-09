@@ -1,34 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Bank,
-  Building,
-  Buildings,
   CalendarBlank,
   CaretDown,
   CaretUp,
-  ChartLine,
-  ChartPieSlice,
-  Coins,
-  Equals,
   Globe,
-  HardDrive,
   Info,
-  Money,
-  ShieldCheck,
-  Sparkle,
-  Storefront,
   TrendDown,
   TrendUp,
-  Umbrella,
-  Waveform,
 } from "@phosphor-icons/react";
 
 import { API_BASE_URL } from "../api/config";
-import AiPanel from "../components/AiPanel";
 import {
-  fmtCompact,
   fmtInt,
   fmtMoney,
   fmtNumber,
@@ -54,19 +38,19 @@ const MONTHS = [
 const MONTHS_TITLE = MONTHS.map((m) => m[0] + m.slice(1).toLowerCase());
 
 const SECTOR_META = {
-  "Banking SubIndex": { short: "Banking", icon: Bank },
-  "Development Bank Index": { short: "Development", icon: Buildings },
-  "Finance Index": { short: "Finance", icon: ChartLine },
-  "Hotels And Tourism": { short: "Hotels", icon: Building },
-  "HydroPower Index": { short: "Hydro", icon: Waveform },
-  "Investment": { short: "Investment", icon: Coins },
-  "Life Insurance": { short: "Life Insurance", icon: ShieldCheck },
-  "Manufacturing And Processing": { short: "Manufacturing", icon: HardDrive },
-  "Microfinance Index": { short: "Microfinance", icon: Storefront },
-  "Mutual Fund": { short: "Mutual Funds", icon: Equals },
-  "Non Life Insurance": { short: "Non-Life", icon: Umbrella },
-  "Others Index": { short: "Others", icon: ChartPieSlice },
-  "Trading Index": { short: "Trading", icon: Money },
+  "Banking SubIndex": { short: "Banking" },
+  "Development Bank Index": { short: "Development" },
+  "Finance Index": { short: "Finance" },
+  "Hotels And Tourism": { short: "Hotels" },
+  "HydroPower Index": { short: "Hydro" },
+  "Investment": { short: "Investment" },
+  "Life Insurance": { short: "Life Insurance" },
+  "Manufacturing And Processing": { short: "Manufacturing" },
+  "Microfinance Index": { short: "Microfinance" },
+  "Mutual Fund": { short: "Mutual Funds" },
+  "Non Life Insurance": { short: "Non-Life" },
+  "Others Index": { short: "Others" },
+  "Trading Index": { short: "Trading" },
 };
 
 const NPT_CLOCK_FMT = new Intl.DateTimeFormat("en-GB", {
@@ -186,64 +170,6 @@ function useNptClock() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sparkline                                                           */
-/* ------------------------------------------------------------------ */
-
-function Sparkline({ bars, gradientId }) {
-  const geometry = useMemo(() => {
-    const closes = bars.map((b) => b.close).filter((v) => v != null);
-    if (closes.length < 2) return null;
-    const w = 320;
-    const h = 76;
-    const pad = 8;
-    const min = Math.min(...closes);
-    const max = Math.max(...closes);
-    const span = max - min || 1;
-    const pts = closes.map((c, i) => [
-      pad + (i * (w - pad * 2)) / (closes.length - 1),
-      h - pad - ((c - min) / span) * (h - pad * 2),
-    ]);
-    let d = `M ${pts[0][0]} ${pts[0][1]}`;
-    for (let i = 0; i < pts.length - 1; i += 1) {
-      const p0 = pts[Math.max(0, i - 1)];
-      const p1 = pts[i];
-      const p2 = pts[i + 1];
-      const p3 = pts[Math.min(pts.length - 1, i + 2)];
-      d += ` C ${p1[0] + (p2[0] - p0[0]) / 6} ${p1[1] + (p2[1] - p0[1]) / 6}, ${p2[0] - (p3[0] - p1[0]) / 6} ${p2[1] - (p3[1] - p1[1]) / 6}, ${p2[0]} ${p2[1]}`;
-    }
-    return { line: d, area: `${d} L ${pts[pts.length - 1][0]} ${h} L ${pts[0][0]} ${h} Z` };
-  }, [bars]);
-
-  if (!geometry) return null;
-
-  return (
-    <svg
-      className="sparkline"
-      viewBox="0 0 320 76"
-      preserveAspectRatio="none"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--accent-strong)" stopOpacity="0.32" />
-          <stop offset="100%" stopColor="var(--accent-strong)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={geometry.area} fill={`url(#${gradientId})`} />
-      <path
-        d={geometry.line}
-        fill="none"
-        stroke="var(--accent-strong)"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* Session strip + ticker                                              */
 /* ------------------------------------------------------------------ */
 
@@ -308,9 +234,9 @@ function SessionStrip({ date, gainers, losers }) {
 /* Hero                                                                */
 /* ------------------------------------------------------------------ */
 
-function Hero({ derived, onDigest }) {
+function Hero({ derived }) {
   const navigate = useNavigate();
-  const { last, prevClose, change, pct, series } = derived;
+  const { last, prevClose, change, pct } = derived;
   const up = (pct ?? 0) >= 0;
   const tone = pct == null ? "flat" : up ? "up" : "down";
   const counted = useCountUp(last?.close);
@@ -356,19 +282,7 @@ function Hero({ derived, onDigest }) {
           </span>
         </div>
       </div>
-      <div className="hero__spark">
-        <Sparkline bars={series} gradientId="dash-spark" />
-      </div>
       <div className="hero__actions">
-        <button
-          type="button"
-          className="hero__digest"
-          onClick={onDigest}
-          title="AI market digest"
-        >
-          <Sparkle size={13} weight="fill" aria-hidden="true" />
-          AI digest
-        </button>
         <button
           type="button"
           className="hero__chart"
@@ -421,23 +335,6 @@ function ReadoutRail({ derived }) {
       <ReadoutCell label="SHARES TRADED" value={derived.shares} format={fmtVolume} hint={RECORDED_HINT} />
       <ReadoutCell label="TRANSACTIONS" value={derived.transactions} hint={RECORDED_HINT} />
       <ReadoutCell label="SCRIPS" value={derived.scrips} hint={RECORDED_HINT} />
-      <ReadoutCell
-        label="ADVANCERS"
-        value={derived.breadth.advancers}
-        tone="up"
-        hint="Symbols whose recorded close was above their previous close."
-      />
-      <ReadoutCell
-        label="UNCHANGED"
-        value={derived.breadth.unchanged}
-        hint="Symbols whose recorded close matched their previous close."
-      />
-      <ReadoutCell
-        label="DECLINERS"
-        value={derived.breadth.decliners}
-        tone="down"
-        hint="Symbols whose recorded close was below their previous close."
-      />
     </div>
   );
 }
@@ -463,182 +360,248 @@ function SectorPanel({ sectors }) {
       {sectors.length === 0 ? (
         <p className="panel__empty">No sector data yet</p>
       ) : (
-        <div className="sector-scroll">
-          <div className="sector-table" role="table" aria-label="Sector performance">
-            <div className="sector-table__head" role="row">
-              <span role="columnheader">Sector</span>
-              <span role="columnheader">Open</span>
-              <span role="columnheader">High</span>
-              <span role="columnheader">Low</span>
-              <span role="columnheader">Close</span>
-              <span role="columnheader">Chg%</span>
-            </div>
-            {sectors.map((s, i) => {
-              const positive = s.pct >= 0;
-              const top = i < 7;
-              return (
-                <button
-                  type="button"
-                  role="row"
-                  className={`sector-row${top ? " sector-row--top" : ""}`}
-                  key={s.name}
-                  title={`${SECTOR_META[s.name]?.short ?? s.name}: ${fmtPct(s.pct)} — open chart`}
-                  onClick={() => navigate(`/chart?symbol=${encodeURIComponent(s.name)}`)}
-                >
-                  <span className="sector-row__name">
-                    {SECTOR_META[s.name]?.short ?? s.name}
-                  </span>
-                  <span className="sector-row__num">{fmtNumber(s.open)}</span>
-                  <span className="sector-row__num">{fmtNumber(s.high)}</span>
-                  <span className="sector-row__num">{fmtNumber(s.low)}</span>
-                  <span className="sector-row__num sector-row__num--close">{fmtNumber(s.close)}</span>
-                  <span className={`sector-row__pct sector-row__pct--${positive ? "up" : "down"}`}>
-                    {fmtPct(s.pct)}
-                  </span>
-                </button>
-              );
-            })}
+        <div className="sector-table" role="table" aria-label="Sector performance">
+          <div className="sector-table__head" role="row">
+            <span role="columnheader">Sector</span>
+            <span role="columnheader">Open</span>
+            <span role="columnheader">High</span>
+            <span role="columnheader">Low</span>
+            <span role="columnheader">Close</span>
+            <span role="columnheader">Chg%</span>
           </div>
-          {sectors.length > 7 && (
-            <span className="sector-scroll__fade" aria-hidden="true" />
-          )}
+          {sectors.map((s, i) => {
+            const positive = s.pct >= 0;
+            return (
+              <button
+                type="button"
+                role="row"
+                className={`sector-row${i < 3 ? " sector-row--top" : ""}`}
+                key={s.name}
+                title={`${SECTOR_META[s.name]?.short ?? s.name}: ${fmtPct(s.pct)} — open chart`}
+                onClick={() => navigate(`/chart?symbol=${encodeURIComponent(s.name)}`)}
+              >
+                <span className="sector-row__name">
+                  {SECTOR_META[s.name]?.short ?? s.name}
+                </span>
+                <span className="sector-row__num">{fmtNumber(s.open)}</span>
+                <span className="sector-row__num">{fmtNumber(s.high)}</span>
+                <span className="sector-row__num">{fmtNumber(s.low)}</span>
+                <span className="sector-row__num sector-row__num--close">{fmtNumber(s.close)}</span>
+                <span className={`sector-row__pct sector-row__pct--${positive ? "up" : "down"}`}>
+                  {fmtPct(s.pct)}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </section>
   );
 }
 
-const TABLE_COLS = {
-  ohlcv: [
-    { key: "open", label: "OPEN", format: fmtNumber },
-    { key: "high", label: "HIGH", format: fmtNumber, hl: true },
-    { key: "low", label: "LOW", format: fmtNumber, hl: true },
-    { key: "close", label: "CLOSE", format: fmtNumber },
-    { key: "volume", label: "VOLUME", format: fmtCompact },
+/* ------------------------------------------------------------------ */
+/* Lens card — one card, tabbed: smart flow / movers / volume          */
+/* ------------------------------------------------------------------ */
+
+const LENS_TABS = {
+  flow: [
+    { id: "buyers", label: "Top Net Buyers" },
+    { id: "sellers", label: "Top Net Sellers" },
   ],
-  traded: [
-    { key: "close", label: "CLOSE", format: fmtNumber },
-    { key: "volume", label: "VOLUME", format: fmtCompact },
-    { key: "turnover", label: "TURNOVER", format: fmtCompact },
+  movers: [
+    { id: "gainers", label: "Top Gainers" },
+    { id: "losers", label: "Top Losers" },
   ],
-  transactions: [
-    { key: "close", label: "CLOSE", format: fmtNumber },
-    { key: "volume", label: "VOLUME", format: fmtCompact },
-    { key: "transactions", label: "TRANSACTIONS", format: fmtInt },
+  volume: [
+    { id: "turnover", label: "Top Turnover" },
+    { id: "transactions", label: "Top Transactions" },
   ],
 };
 
-function TopTable({ title, rows, note, cols = "ohlcv" }) {
-  const navigate = useNavigate();
-  const columns = TABLE_COLS[cols] || TABLE_COLS.ohlcv;
+function LensRow({ symbol, company, value, tone, onClick }) {
   return (
-    <section className={`panel top-table top-table--cols-${columns.length}`}>
-      <SectionHead title={title} note={note} />
-      {!rows || rows.length === 0 ? (
-        <p className="panel__empty">No data</p>
-      ) : (
-        <>
-          <div className="top-list__head" aria-hidden="true">
-            <span />
-            <span className="top-list__head-label top-list__head-label--left">SYMBOL</span>
-            {columns.map((c) => (
-              <span key={c.key} className="top-list__head-label">
-                {c.label}
-              </span>
-            ))}
-            <span className="top-list__head-label">CHANGE</span>
-          </div>
-          <ol className="top-list">
-            {rows.map((row, i) => {
-              const chgTone =
-                row.change_percent == null ? "flat" : row.change_percent >= 0 ? "up" : "down";
-              return (
-                <motion.li
-                  className="top-row"
-                  key={row.symbol}
-                  layout
-                  transition={{ type: "spring", bounce: 0.15, duration: 0.45 }}
-                  title={`${row.company_name || row.symbol} — open chart`}
-                  onClick={() => navigate(`/chart?symbol=${encodeURIComponent(row.symbol)}`)}
-                >
-                  <span className="top-row__badge">{i + 1}</span>
-                  <div className="top-row__id">
-                    <span className="top-row__symbol">{row.symbol}</span>
-                    <span className="top-row__company">{row.company_name || ""}</span>
-                  </div>
-                  {columns.map((c) => (
-                    <span
-                      key={c.key}
-                      className={`top-row__num${c.hl ? " top-row__num--hl" : ""}`}
-                    >
-                      {c.format(row[c.key])}
-                    </span>
-                  ))}
-                  <span className={`top-row__chg top-row__chg--${chgTone}`}>
-                    {row.change_percent != null ? (
-                      <>
-                        {chgTone === "up" ? (
-                          <CaretUp size={10} weight="bold" aria-hidden="true" />
-                        ) : (
-                          <CaretDown size={10} weight="bold" aria-hidden="true" />
-                        )}
-                        {fmtPct(row.change_percent)}
-                      </>
-                    ) : (
-                      "–"
-                    )}
-                  </span>
-                </motion.li>
-              );
-            })}
-          </ol>
-        </>
-      )}
+    <button
+      type="button"
+      className="lens-row"
+      onClick={onClick}
+      title={`${company || symbol} — open chart`}
+    >
+      <span className="lens-row__sym">{symbol}</span>
+      <span className={`lens-row__val lens-row__val--${tone}`}>{value}</span>
+    </button>
+  );
+}
+
+function LensCard({ title, tabs, panes }) {
+  const [active, setActive] = useState(tabs[0].id);
+
+  return (
+    <section className="panel lens">
+      <SectionHead title={title} />
+      <div className="lens__tabs" role="tablist" aria-label={title}>
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={active === t.id}
+            className={`lens__tab${active === t.id ? " lens__tab--active" : ""}`}
+            onClick={() => setActive(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={active}
+          className="lens__pane"
+          role="tabpanel"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.22, ease: EASE }}
+        >
+          {panes[active]}
+        </motion.div>
+      </AnimatePresence>
     </section>
   );
 }
 
-function FlowPanel({ buyers, sellers }) {
-  const maxAbs = Math.max(
-    1,
-    ...(buyers || []).map((b) => Math.abs(b.difference)),
-    ...(sellers || []).map((s) => Math.abs(s.difference))
+function FlowRows({ rows, fill }) {
+  const sorted = [...(rows || [])].sort((a, b) =>
+    fill === "buyers" ? b.difference - a.difference : a.difference - b.difference
   );
-  const rows = (list, tone) =>
-    list.map((b) => (
-      <div className="flow-row" key={`${tone}-${b.broker_code}`}>
-        <span className="flow-row__rank">{b.broker_code}</span>
-        <div className="flow-row__main">
-          <span className="flow-row__broker">
-            <span className="flow-row__name">{b.broker_name}</span>
-          </span>
-          <span className="flow-row__track" aria-hidden="true">
-            <span
-              className={`flow-row__fill flow-row__fill--${tone}`}
-              style={{ transform: `scaleX(${Math.abs(b.difference) / maxAbs})` }}
-            />
-          </span>
-        </div>
-        <span className={`flow-row__amount flow-row__amount--${tone}`}>
-          {fmtMoney(Math.abs(b.difference))}
+  const top = sorted.slice(0, 5);
+  const maxAbs = Math.max(1, ...top.map((b) => Math.abs(b.difference)));
+  const tone = fill === "buyers" ? "buy" : "sell";
+  return top.map((b) => (
+    <div className="flow-row flow-row--lens" key={`${fill}-${b.broker_code}`}>
+      <span className="flow-row__rank">{b.broker_code}</span>
+      <div className="flow-row__main">
+        <span className="flow-row__name">{b.broker_name}</span>
+        <span className="flow-row__track" aria-hidden="true">
+          <span
+            className={`flow-row__fill flow-row__fill--${tone}`}
+            style={{ transform: `scaleX(${Math.abs(b.difference) / maxAbs})` }}
+          />
         </span>
       </div>
-    ));
+      <span className={`flow-row__amount flow-row__amount--${tone}`}>
+        {fmtMoney(Math.abs(b.difference))}
+      </span>
+    </div>
+  ));
+}
+
+function MoverRows({ rows }) {
+  const navigate = useNavigate();
+  return (
+    <div className="mover">
+      <div className="mover__head">
+        <span>SYMBOL</span>
+        <span>OPEN</span>
+        <span>HIGH</span>
+        <span>LOW</span>
+        <span>CLOSE</span>
+        <span>CHG%</span>
+      </div>
+      {(rows || []).map((r) => {
+        const tone = r.change_percent == null ? "flat" : r.change_percent >= 0 ? "up" : "down";
+        return (
+          <button
+            type="button"
+            className="mover-row"
+            key={r.symbol}
+            title={`${r.company_name || r.symbol} — open chart`}
+            onClick={() => navigate(`/chart?symbol=${encodeURIComponent(r.symbol)}&kind=stock`)}
+          >
+            <span className="mover-row__sym">{r.symbol}</span>
+            <span className="mover-row__cell">{fmtNumber(r.open)}</span>
+            <span className="mover-row__cell">{fmtNumber(r.high)}</span>
+            <span className="mover-row__cell">{fmtNumber(r.low)}</span>
+            <span className={`mover-row__cell mover-row__cell--close ${tone}`}>{fmtNumber(r.close)}</span>
+            <span className={`mover-row__pct mover-row__pct--${tone}`}>
+              {r.change_percent != null ? `${r.change_percent >= 0 ? "+" : ""}${r.change_percent.toFixed(2)}%` : "–"}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function VolumeRows({ rows, kind }) {
+  const navigate = useNavigate();
+  return (rows || []).map((r) => (
+    <LensRow
+      key={r.symbol}
+      symbol={r.symbol}
+      company={r.company_name}
+      tone="flat"
+      value={kind === "turnover" ? fmtMoney(r.turnover) : fmtInt(r.transactions)}
+      onClick={() => navigate(`/chart?symbol=${encodeURIComponent(r.symbol)}&kind=stock`)}
+    />
+  ));
+}
+
+function EmptyRows() {
+  return <p className="panel__empty">No data yet</p>;
+}
+
+function LensCards({ derived, reveal }) {
+  const has = (rows) => (rows && rows.length ? rows : null);
 
   return (
-    <section className="panel">
-      <SectionHead title="Smart Money Flow" note="broker net position" />
-      <div className="flow-grid">
-        <div>
-          <div className="flow-table__head flow-table__head--buy">TOP NET BUYERS</div>
-          {rows(buyers, "buy")}
-        </div>
-        <div>
-          <div className="flow-table__head flow-table__head--sell">TOP NET SELLERS</div>
-          {rows(sellers, "sell")}
-        </div>
-      </div>
-    </section>
+    <>
+      <Reveal className="col-4" variants={reveal}>
+        <LensCard
+          title="Smart Money Flow"
+          tabs={LENS_TABS.flow}
+          panes={{
+            buyers: has(derived.brokerRows) ? (
+              <FlowRows rows={derived.brokerRows} fill="buyers" />
+            ) : (
+              <EmptyRows />
+            ),
+            sellers: has(derived.brokerRows) ? (
+              <FlowRows rows={derived.brokerRows} fill="sellers" />
+            ) : (
+              <EmptyRows />
+            ),
+          }}
+        />
+      </Reveal>
+      <Reveal className="col-4" variants={reveal}>
+        <LensCard
+          title="Movers"
+          tabs={LENS_TABS.movers}
+          panes={{
+            gainers: has(derived.topGainers) ? <MoverRows rows={derived.topGainers} /> : <EmptyRows />,
+            losers: has(derived.topLosers) ? <MoverRows rows={derived.topLosers} /> : <EmptyRows />,
+          }}
+        />
+      </Reveal>
+      <Reveal className="col-4" variants={reveal}>
+        <LensCard
+          title="Activity"
+          tabs={LENS_TABS.volume}
+          panes={{
+            turnover: has(derived.turnoverRows) ? (
+              <VolumeRows rows={derived.turnoverRows} kind="turnover" />
+            ) : (
+              <EmptyRows />
+            ),
+            transactions: has(derived.transactionsRows) ? (
+              <VolumeRows rows={derived.transactionsRows} kind="transactions" />
+            ) : (
+              <EmptyRows />
+            ),
+          }}
+        />
+      </Reveal>
+    </>
   );
 }
 
@@ -657,122 +620,6 @@ function DashFooter() {
   );
 }
 
-function StructureWidgets() {
-  const navigate = useNavigate();
-  const reveal = useRevealVariants();
-  const [breadth, setBreadth] = useState(null);
-  const [circuit, setCircuit] = useState(null);
-  const [leaders, setLeaders] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const [b, c, l] = await Promise.all([
-          fetch(`${API_BASE_URL}/structure/breadth`).then((r) => (r.ok ? r.json() : null)),
-          fetch(`${API_BASE_URL}/structure/circuit`).then((r) => (r.ok ? r.json() : null)),
-          fetch(`${API_BASE_URL}/structure/score?view=top&limit=5`).then((r) => (r.ok ? r.json() : null)),
-        ]);
-        if (!cancelled) {
-          setBreadth(b);
-          setCircuit(c);
-          setLeaders(l);
-        }
-      } catch {
-        if (!cancelled) {
-          setBreadth(null);
-          setCircuit(null);
-          setLeaders(null);
-        }
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  return (
-    <>
-      <Reveal className="col-5" variants={reveal}>
-        <section className="panel str-panel">
-          <h3 className="panel__title">Market breadth</h3>
-          {breadth ? (
-            <div className="str-breadth">
-              <div className="str-breadth__row">
-                <span className="str-breadth__num mkt-text--up">{breadth.advancers}</span>
-                <span className="str-breadth__label">advancers</span>
-                <span className="str-breadth__num mkt-text--down">{breadth.decliners}</span>
-                <span className="str-breadth__label">decliners</span>
-                <span className="str-breadth__num">{breadth.unchanged}</span>
-                <span className="str-breadth__label">flat</span>
-              </div>
-              <div className="str-breadth__bar" aria-hidden="true">
-                <span
-                  className="str-breadth__fill str-breadth__fill--up"
-                  style={{ width: `${breadth.advancers / (breadth.advancers + Math.max(breadth.decliners, 1)) * 100}%` }}
-                />
-              </div>
-              <p className="str-breadth__note">
-                net advance {breadth.net_advance >= 0 ? "+" : ""}{breadth.net_advance}
-                {" · "}
-                {breadth.near_52w_high} symbols within 5% of 52-week high
-              </p>
-            </div>
-          ) : (
-            <p className="str-empty">breadth unavailable</p>
-          )}
-        </section>
-      </Reveal>
-
-      <Reveal className="col-4" variants={reveal}>
-        <section className="panel str-panel">
-          <h3 className="panel__title">Top SmartChart scores</h3>
-          {leaders && leaders.rows.length > 0 ? (
-            <ul className="str-list">
-              {leaders.rows.map((r) => (
-                <li
-                  key={r.symbol}
-                  className="str-row"
-                  onClick={() => navigate(`/chart?symbol=${encodeURIComponent(r.symbol)}&kind=stock`)}
-                >
-                  <span className="str-row__sym">{r.symbol}</span>
-                  <span className="str-row__val">{r.score?.toFixed(0)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="str-empty">no scores yet</p>
-          )}
-        </section>
-      </Reveal>
-
-      <Reveal className="col-12" variants={reveal}>
-        <section className="panel str-panel">
-          <h3 className="panel__title">Circuit watch</h3>
-          {circuit && circuit.symbols.length > 0 ? (
-            <div className="str-chip-row">
-              {circuit.symbols.slice(0, 12).map((c) => (
-                <button
-                  key={c.symbol}
-                  type="button"
-                  className="str-chip"
-                  onClick={() => navigate(`/chart?symbol=${encodeURIComponent(c.symbol)}&kind=stock`)}
-                >
-                  <span className="str-chip__sym">{c.symbol}</span>
-                  <span className="str-chip__chg">{c.change_pct != null ? `${c.change_pct.toFixed(1)}%` : "–"}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="str-empty">no circuit-locked sessions today</p>
-          )}
-        </section>
-      </Reveal>
-    </>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Dashboard                                                           */
 /* ------------------------------------------------------------------ */
@@ -780,17 +627,16 @@ function StructureWidgets() {
 function Dashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [aiOpen, setAiOpen] = useState(false);
   const reveal = useRevealVariants();
 
   useEffect(() => {
     let cancelled = false;
     let timer;
     const load = async () => {
-      const [overviewRes, indicesRes, gainersRes, losersRes, turnoversRes, transactionsRes, brokersRes] =
+      const [overviewRes, sectorsRes, gainersRes, losersRes, turnoversRes, transactionsRes, brokersRes] =
         await Promise.allSettled([
           fetch(`${API_BASE_URL}/market/overview`),
-          fetch(`${API_BASE_URL}/market/indices`),
+          fetch(`${API_BASE_URL}/market/indices/summary`),
           fetch(`${API_BASE_URL}/market/top/gainers`),
           fetch(`${API_BASE_URL}/market/top/losers`),
           fetch(`${API_BASE_URL}/market/top/turnovers`),
@@ -802,7 +648,7 @@ function Dashboard() {
       const json = async (r) => (ok(r) ? r.value.json() : null);
       const [overview, indices, gainers, losers, turnovers, transactions, brokers] = await Promise.all([
         json(overviewRes),
-        json(indicesRes),
+        json(sectorsRes),
         json(gainersRes),
         json(losersRes),
         json(turnoversRes),
@@ -830,25 +676,22 @@ function Dashboard() {
     if (!data) return null;
     const { overview, indices, gainers, losers, turnovers, transactions, brokers } = data;
 
-    const series = indices.indices?.["NEPSE Index"] || [];
-    const last = series[series.length - 1] || null;
-    const prev = series.length > 1 ? series[series.length - 2] : null;
-    const change = last && prev ? last.close - prev.close : null;
-    const pct = last && prev ? (change / prev.close) * 100 : null;
+    const nsepse = (indices || []).find((s) => s.name === "NEPSE Index") || null;
+    const last = nsepse ? { close: nsepse.close, high: nsepse.high, low: nsepse.low } : null;
+    const pct = nsepse?.percent_change ?? null;
+    const change = nsepse?.point_change ?? null;
+    const prevClose = pct != null && last?.close != null ? last.close / (1 + pct / 100) : null;
 
-    const sectors = Object.entries(indices.indices || {})
-      .filter(([name]) => !META_INDICES.has(name))
-      .map(([name, bars]) => {
-        const b = bars[bars.length - 1];
-        return {
-          name,
-          pct: b?.percent_change ?? null,
-          open: b?.open ?? null,
-          high: b?.high ?? null,
-          low: b?.low ?? null,
-          close: b?.close ?? null,
-        };
-      })
+    const sectorRows = (indices || [])
+      .filter((s) => !META_INDICES.has(s.name))
+      .map((s) => ({
+        name: s.name,
+        pct: s.percent_change ?? null,
+        open: s.open ?? null,
+        high: s.high ?? null,
+        low: s.low ?? null,
+        close: s.close ?? null,
+      }))
       .filter((s) => s.pct != null)
       .sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
 
@@ -858,13 +701,11 @@ function Dashboard() {
     const transactionsRows = (transactions?.rows || []).slice(0, 10);
 
     const brokerRows = brokers?.rows || [];
-    const buyers = [...brokerRows].sort((a, b) => b.difference - a.difference).slice(0, 5);
-    const sellers = [...brokerRows].sort((a, b) => a.difference - b.difference).slice(0, 5);
 
     return {
       date: overview.date,
       last,
-      prevClose: prev?.close ?? null,
+      prevClose,
       change,
       pct,
       breadth: overview.breadth,
@@ -872,14 +713,12 @@ function Dashboard() {
       shares: overview.traded_shares,
       transactions: overview.transactions,
       scrips: overview.scrips_traded,
-      sectors,
+      sectors: sectorRows,
       topGainers,
       topLosers,
       turnoverRows,
       transactionsRows,
-      buyers,
-      sellers,
-      series,
+      brokerRows,
     };
   }, [data]);
 
@@ -924,61 +763,19 @@ function Dashboard() {
           variants={{ hidden: {}, show: { transition: { staggerChildren: 0.045 } } }}
         >
           <Reveal className="col-12" variants={reveal}>
-            <Hero derived={derived} onDigest={() => setAiOpen(true)} />
+            <Hero derived={derived} />
           </Reveal>
           <Reveal className="col-12" variants={reveal}>
             <ReadoutRail derived={derived} />
           </Reveal>
-          <Reveal className="col-7" variants={reveal}>
+          <Reveal className="col-12" variants={reveal}>
             <SectorPanel sectors={derived.sectors} />
           </Reveal>
-          <Reveal className="col-5" variants={reveal}>
-            <FlowPanel buyers={derived.buyers} sellers={derived.sellers} />
-          </Reveal>
-          <Reveal className="col-6" variants={reveal}>
-            <TopTable
-              title="Top Gainers"
-              rows={derived.topGainers}
-              note="top 10 · close vs previous close"
-            />
-          </Reveal>
-          <Reveal className="col-6" variants={reveal}>
-            <TopTable
-              title="Top Losers"
-              rows={derived.topLosers}
-              note="top 10 · close vs previous close"
-            />
-          </Reveal>
-          <Reveal className="col-6" variants={reveal}>
-            <TopTable
-              title="Top Traded"
-              cols="traded"
-              rows={derived.turnoverRows}
-              note="top 10 · value & shares traded"
-            />
-          </Reveal>
-          <Reveal className="col-6" variants={reveal}>
-            <TopTable
-              title="Most Transactions"
-              cols="transactions"
-              rows={derived.transactionsRows}
-              note="top 10 · trades executed"
-            />
-          </Reveal>
+          <LensCards derived={derived} reveal={reveal} />
         </motion.div>
-
-        <StructureWidgets />
 
         <DashFooter />
       </div>
-
-      {aiOpen && (
-        <div className="ord-backdrop" onClick={() => setAiOpen(false)}>
-          <div className="ai-panel-wrap" onClick={(e) => e.stopPropagation()}>
-            <AiPanel mode="digest" onClose={() => setAiOpen(false)} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

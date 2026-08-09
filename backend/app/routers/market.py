@@ -111,12 +111,15 @@ def indices_summary(
         {
             "name": name,
             "date": str(trade_date),
+            "open": open_,
+            "high": high,
+            "low": low,
             "close": close,
             "point_change": point_change,
             "percent_change": percent_change,
             "turnover": turnover,
         }
-        for name, trade_date, close, point_change, percent_change, turnover in get_index_summary(db)
+        for name, trade_date, open_, high, low, close, point_change, percent_change, turnover in get_index_summary(db)
     ]
 
 

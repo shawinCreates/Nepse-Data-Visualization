@@ -151,44 +151,11 @@ MARKET_TABLES = {
             trigger_price REAL
         )
     """,
-    "ai_cache": """
-        CREATE TABLE IF NOT EXISTS ai_cache (
-            cache_key TEXT PRIMARY KEY,
-            result TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )
-    """,
     "screener_cache": """
         CREATE TABLE IF NOT EXISTS screener_cache (
             cache_key TEXT PRIMARY KEY,
             payload TEXT NOT NULL,
             created_at TEXT NOT NULL
-        )
-    """,
-    "patterns": """
-        CREATE TABLE IF NOT EXISTS patterns (
-            symbol TEXT NOT NULL,
-            interval TEXT NOT NULL,
-            scan_date TEXT NOT NULL,
-            start_bar INTEGER NOT NULL,
-            end_bar INTEGER NOT NULL,
-            start_date TEXT,
-            end_date TEXT,
-            pattern_type TEXT,
-            pair TEXT,
-            width INTEGER,
-            size_pct REAL,
-            upper_slope REAL,
-            lower_slope REAL,
-            error_pct REAL,
-            breakout_side TEXT,
-            breakout_date TEXT,
-            rv REAL,
-            circuit_flagged INTEGER,
-            gap_flagged INTEGER,
-            confidence REAL,
-            pivots_json TEXT,
-            PRIMARY KEY (symbol, interval, start_bar, end_bar)
         )
     """,
 }

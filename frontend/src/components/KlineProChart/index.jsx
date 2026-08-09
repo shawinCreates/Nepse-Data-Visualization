@@ -16,6 +16,7 @@ const PERIODS = [
 function KlineProChart({ symbol, watermark = "SmartChart", onChartReady, onPeriodChange, isIndex = false, indexNames = [], theme = "dark" }) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
+  const lastEmittedRef = useRef(null);
   const onChartReadyRef = useRef(onChartReady);
   onChartReadyRef.current = onChartReady;
   const onPeriodChangeRef = useRef(onPeriodChange);
@@ -46,23 +47,38 @@ function KlineProChart({ symbol, watermark = "SmartChart", onChartReady, onPerio
     });
     chartRef.current = chart;
     let timer = null;
+    const emit = (instance) => {
+      if (lastEmittedRef.current !== instance) {
+        lastEmittedRef.current = instance;
+        onChartReadyRef.current?.(instance);
+      }
+    };
     const delivered = getProChartInstance();
     if (delivered) {
-      onChartReadyRef.current?.(delivered);
+      emit(delivered);
     } else {
+      // The bridge captures the first chart that performs a data action
+      // (applyNewData / createIndicator ...); that happens once the widget
+      // finishes mounting and the datafeed resolves. Poll generously so a
+      // slower load doesn't leave the app with a dead `null` chart forever.
       const started = performance.now();
       timer = setInterval(() => {
+        if (!container.isConnected) {
+          clearInterval(timer);
+          timer = null;
+          return;
+        }
         const captured = getProChartInstance();
         if (captured) {
           clearInterval(timer);
           timer = null;
-          onChartReadyRef.current?.(captured);
-        } else if (performance.now() - started > 3000) {
+          emit(captured);
+        } else if (performance.now() - started > 15000) {
           clearInterval(timer);
           timer = null;
           onChartReadyRef.current?.(null);
         }
-      }, 50);
+      }, 100);
     }
 
     return () => {

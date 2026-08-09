@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowUpRight, DownloadSimple, PencilSimple, Plus, Sparkle, TrashSimple, X } from "@phosphor-icons/react";
+import { ArrowUpRight, DownloadSimple, PencilSimple, Plus, TrashSimple, X } from "@phosphor-icons/react";
 
 import { API_BASE_URL } from "../api/config";
-import AiPanel from "../components/AiPanel";
 import { fmtMoney, fmtNumber, fmtPct } from "../lib/format";
 
 const EMPTY = {
@@ -176,7 +175,6 @@ function Portfolio() {
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [importMsg, setImportMsg] = useState(null);
-  const [aiOpen, setAiOpen] = useState(false);
   const fileRef = useRef(null);
 
   useEffect(() => {
@@ -269,9 +267,6 @@ function Portfolio() {
               style={{ display: "none" }}
               onChange={(e) => importFile(e.target.files?.[0])}
             />
-            <button type="button" className="mkt-chip" onClick={() => setAiOpen(true)} disabled={busy} title="AI notes on your holdings">
-              <Sparkle size={13} weight="fill" /> AI notes
-            </button>
             <button type="button" className="mkt-chip mkt-chip--active" onClick={() => setModal({})} disabled={busy}>
               <Plus size={13} /> Add holding
             </button>
@@ -366,14 +361,6 @@ function Portfolio() {
       </section>
 
       <HoldingModal open={modal != null} initial={modal} symbols={symbols} onClose={() => setModal(null)} onSave={saveHolding} />
-
-      {aiOpen && (
-        <div className="ord-backdrop" onClick={() => setAiOpen(false)}>
-          <div className="ai-panel-wrap" onClick={(e) => e.stopPropagation()}>
-            <AiPanel mode="portfolio" onClose={() => setAiOpen(false)} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

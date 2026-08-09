@@ -1,4 +1,3 @@
-![Neofetch Stats](https://neofetch-profile.vercel.app/api?username=shawinCreates)
 # Auto Chart Pattern (ACP) Study — SmartChart
 
 **Status:** Complete (v1) · **Date:** August 4, 2026

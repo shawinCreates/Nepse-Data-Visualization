@@ -1,6 +1,6 @@
 """Support/resistance zones + rule-based signals (PLAN.md Modules 2/4).
 
-S/R zones derive from the same zigzag backbone as the ACP/EW overlays:
+S/R zones derive from the same zigzag backbone:
 recent swing pivots are clustered into price levels, and the nearest
 support (below close) / resistance (above close) are reported with the
 closest cluster to the price labeled primary.
@@ -72,7 +72,7 @@ def _above(i, key, base):
     return v is not None and base is not None and v > base
 
 
-def signals_for(i, patterns=None, sr=None):
+def signals_for(i, sr=None):
     """Evaluate rule-based signals over the snapshot.
 
     Each signal: {id, name, direction, confidence, rules:[str], note}.
@@ -139,15 +139,5 @@ def signals_for(i, patterns=None, sr=None):
                 out.append({"id": "at_support", "name": "At support", "direction": "bullish",
                             "confidence": 0.55, "rules": [f"price within {dist:.1f}% of support"],
                             "note": None})
-
-    # Pattern confluence
-    if patterns:
-        strong = [p for p in patterns if p.get("confidence", 0) >= 0.55 and not p.get("broken")]
-        if strong:
-            sides = {p["type"] for p in strong}
-            out.append({"id": "pattern_confluence", "name": "Pattern confluence", "direction": "neutral",
-                        "confidence": round(0.5 + 0.05 * len(strong), 2),
-                        "rules": [f"{p['type']} {p.get('confidence', 0):.0%}" for p in strong][:3],
-                        "note": None})
 
     return out
