@@ -5,6 +5,18 @@ import { motion } from "framer-motion";
 import KlineProChart from "../components/KlineProChart";
 import AnalysisPanel from "../components/AnalysisPanel";
 import OrderPanel from "../components/OrderPanel";
+import AcpSettings from "../components/KlineProChart/AcpSettings";
+import {
+  PATTERN_INTERVALS,
+  clearPatternOverlays,
+  loadAcpSettings,
+  renderPatternOverlays,
+  saveAcpSettings,
+} from "../components/KlineProChart/patternOverlays";
+import {
+  isIndicatorOn,
+  onIndicatorToggle,
+} from "../components/KlineProChart/proChartBridge";
 import { getFullBars } from "../components/KlineProChart/proDatafeed";
 import { API_BASE_URL } from "../api/config";
 import { fmtCompact, fmtNumber } from "../lib/format";
@@ -49,9 +61,12 @@ function Charts() {
   const [loading, setLoading] = useState(true);
   const [searchParams] = useSearchParams();
   const [chart, setChart] = useState(null);
-  const [, setPeriod] = useState("day");
+  const [period, setPeriod] = useState("day");
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [anaOpen, setAnaOpen] = useState(false);
+  const [acpOn, setAcpOn] = useState(false);
+  const [acpSettings, setAcpSettings] = useState(() => loadAcpSettings());
+  const [acpPanelOpen, setAcpPanelOpen] = useState(false);
   const prevCloseIdRef = useRef(null);
 
   useEffect(() => {
@@ -215,6 +230,41 @@ function Charts() {
       });
     }
   }, [stats, symbol, chart]);
+
+  useEffect(() => {
+    if (!chart) return;
+    // Sync with the widget's own indicator picker: the "ACP" indicator is a
+    // stand-in whose toggle drives the pattern overlay renderer.
+    setAcpOn(isIndicatorOn(chart, "ACP"));
+    const unsubscribe = onIndicatorToggle((on) => setAcpOn(on));
+    return unsubscribe;
+  }, [chart]);
+
+  useEffect(() => {
+    if (!chart) return;
+    if (!acpOn || kind !== "stock") {
+      clearPatternOverlays(chart);
+      return;
+    }
+    renderPatternOverlays(chart, {
+      symbol,
+      interval: PATTERN_INTERVALS[period] || "1D",
+      theme,
+      settings: acpSettings,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chart, acpOn, kind, symbol, period, theme, acpSettings]);
+
+  const toggleAcp = () => {
+    if (!chart) return;
+    if (acpOn) {
+      chart.removeIndicator("candle_pane", "ACP");
+      setAcpOn(false);
+    } else {
+      chart.createIndicator({ name: "ACP" });
+      setAcpOn(true);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -410,6 +460,25 @@ function Charts() {
                 Analysis Panel
               </button>
 
+              <button
+                type="button"
+                className={`pro-tool-btn${acpOn ? " pro-tool-btn--on" : ""}`}
+                onClick={toggleAcp}
+                aria-pressed={acpOn}
+                title="Toggle Auto Chart Pattern overlay"
+              >
+                ACP
+              </button>
+              <button
+                type="button"
+                className="pro-tool-btn pro-tool-btn--gear"
+                onClick={() => setAcpPanelOpen(true)}
+                title="ACP settings"
+                aria-label="ACP settings"
+              >
+                ⚙
+              </button>
+
               <span className="pro-tools__divider" aria-hidden="true" />
             </div>
           )}
@@ -445,6 +514,33 @@ function Charts() {
         <div className="ord-backdrop" onClick={() => setAnaOpen(false)}>
           <div className="an-panel-wrap" onClick={(e) => e.stopPropagation()}>
             <AnalysisPanel symbol={symbol} onClose={() => setAnaOpen(false)} />
+          </div>
+        </div>
+      )}
+
+      {acpPanelOpen && kind === "stock" && (
+        <div className="ord-backdrop" onClick={() => setAcpPanelOpen(false)}>
+          <div className="acp-settings-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="acp-settings-panel__head">
+              <h3 className="acp-settings-panel__title">ACP Detection Settings</h3>
+              <button
+                type="button"
+                className="acp-settings-panel__close"
+                onClick={() => setAcpPanelOpen(false)}
+                aria-label="Close ACP settings"
+              >
+                ×
+              </button>
+            </div>
+            <div className="acp-settings-panel__body">
+              <AcpSettings
+                settings={acpSettings}
+                onChange={(next) => {
+                  setAcpSettings(next);
+                  saveAcpSettings(next);
+                }}
+              />
+            </div>
           </div>
         </div>
       )}

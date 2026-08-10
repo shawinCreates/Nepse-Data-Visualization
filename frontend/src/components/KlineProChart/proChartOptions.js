@@ -143,7 +143,14 @@ const DARK_STYLES = {
       activeRadius: 5,
     },
     line: { color: "#1aa34a", size: 1, style: "solid", smooth: false },
-    text: { color: "#e8efe9", size: 12, family: "Geist" },
+    text: {
+      color: "#e8efe9",
+      size: 12,
+      family: "Geist",
+      backgroundColor: "transparent",
+      borderColor: "transparent",
+      borderSize: 0,
+    },
     rect: {
       style: "stroke_fill",
       color: "rgba(26, 163, 74, 0.14)",
@@ -312,7 +319,14 @@ const LIGHT_STYLES = {
       activeRadius: 5,
     },
     line: { color: "#1aa34a", size: 1, style: "solid", smooth: false },
-    text: { color: "#101418", size: 12, family: "Geist" },
+    text: {
+      color: "#101418",
+      size: 12,
+      family: "Geist",
+      backgroundColor: "transparent",
+      borderColor: "transparent",
+      borderSize: 0,
+    },
     rect: {
       style: "stroke_fill",
       color: "rgba(26, 163, 74, 0.12)",

@@ -2967,3 +2967,149 @@ button:active {
   font-size: 11px;
   color: #c9a227;
 }
+
+/* =========================================================================
+   ACP — Auto Chart Pattern settings panel
+   ========================================================================= */
+
+.acp-settings-panel {
+  width: min(400px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-dropdown);
+}
+
+.acp-settings-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 2;
+}
+
+.acp-settings-panel__title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.acp-settings-panel__close {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.acp-settings-panel__close:hover {
+  background: var(--hover);
+}
+
+.acp-settings-panel__body {
+  overflow-y: auto;
+  padding: 8px 16px 24px;
+}
+
+.acp-settings__group {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.acp-settings__group:last-child {
+  border-bottom: none;
+}
+
+.acp-settings__group-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+
+.acp-settings__hint {
+  font-size: 11px;
+  color: var(--muted);
+  margin: -4px 0 8px;
+}
+
+.acp-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+
+.acp-settings__label {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.acp-settings__number {
+  width: 84px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: right;
+}
+
+.acp-settings__number:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.acp-settings__select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.acp-settings__toggle {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.acp-settings__suffix {
+  color: var(--muted);
+  font-size: 12px;
+  margin-left: -4px;
+}
+
+.acp-settings__zigzag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.acp-settings__zigzag-row .acp-settings__toggle {
+  flex: none;
+}
+
+.acp-settings__zigzag-row .acp-settings__number {
+  width: 68px;
+}

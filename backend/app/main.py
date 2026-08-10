@@ -8,6 +8,7 @@ from .routers import analysis
 from .routers import candles
 from .routers import market
 from .routers import orders
+from .routers import patterns
 from .routers import portfolio
 from .routers import screener
 from .routers import structure
@@ -40,3 +41,4 @@ app.include_router(orders.router)
 app.include_router(analysis.router)
 app.include_router(screener.router)
 app.include_router(structure.router)
+app.include_router(patterns.router)
