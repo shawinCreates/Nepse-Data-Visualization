@@ -97,7 +97,11 @@ export default function AnalysisPanel({ symbol, onClose }) {
                     <div className="an-factor__track">
                       <span
                         className="an-factor__fill"
-                        style={{ width: `${v ?? 0}%`, background: factorColor(v) }}
+                        style={{
+                          transform: `scaleX(${v != null ? v / 100 : 0})`,
+                          transformOrigin: "left",
+                          background: factorColor(v),
+                        }}
                       />
                     </div>
                     <span className="an-factor__val">{v != null ? Math.round(v) : "–"}</span>

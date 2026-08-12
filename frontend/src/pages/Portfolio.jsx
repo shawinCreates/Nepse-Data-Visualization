@@ -22,12 +22,12 @@ function Tone({ value, children }) {
   return <span className={`mkt-text--${value > 0 ? "up" : "down"}`}>{children}</span>;
 }
 
-function SummaryCard({ label, value, tone, sub }) {
+function StripCell({ label, value, tone, sub }) {
   return (
-    <div className="mkt-card">
-      <span className="mkt-card__label">{label}</span>
-      <span className={`mkt-card__value${tone ? ` mkt-card__value--${tone}` : ""}`}>{value}</span>
-      {sub != null && <span className="pf-card__sub">{sub}</span>}
+    <div className="pf-strip__cell">
+      <span className="pf-strip__label">{label}</span>
+      <span className={`pf-strip__value${tone ? ` pf-strip__value--${tone}` : ""}`}>{value}</span>
+      {sub != null && <span className="pf-strip__sub">{sub}</span>}
     </div>
   );
 }
@@ -246,6 +246,18 @@ function Portfolio() {
   };
 
   const { invested, value, change, change_pct, day_change, date, holdings } = data;
+  const totals = useMemo(() => {
+    const t = holdings.reduce(
+      (acc, h) => ({
+        qty: acc.qty + (h.quantity || 0),
+        value: acc.value + (h.value || 0),
+        change: acc.change + (h.change || 0),
+        day_change: acc.day_change + (h.day_change || 0),
+      }),
+      { qty: 0, value: 0, change: 0, day_change: 0 }
+    );
+    return { ...t, changePct: invested > 0 ? (t.change / invested) * 100 : null };
+  }, [holdings, invested]);
 
   // Live overlay: where a holding has a live quote, use it for value.
   const liveRows = useMemo(() => {
@@ -272,6 +284,11 @@ function Portfolio() {
   }, [live, holdings, value]);
 
   const liveOn = !liveError && live?.is_open && liveRows;
+
+  const sortedHoldings = useMemo(
+    () => [...holdings].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0)),
+    [holdings]
+  );
 
   return (
     <div className="market-page">
@@ -302,9 +319,9 @@ function Portfolio() {
           </div>
         </div>
 
-        <div className="market-cards">
-          <SummaryCard label="Invested" value={fmtMoney(invested)} />
-          <SummaryCard
+        <div className="pf-strip">
+          <StripCell label="Invested" value={fmtMoney(invested)} />
+          <StripCell
             label="Current value"
             value={fmtMoney(liveOn ? liveRows.liveValue : value)}
             sub={
@@ -313,13 +330,13 @@ function Portfolio() {
                 : null
             }
           />
-          <SummaryCard
+          <StripCell
             label="Unrealized P&L"
             value={`${change >= 0 ? "+" : "−"}${fmtMoney(Math.abs(change))}`}
             tone={change > 0 ? "up" : change < 0 ? "down" : undefined}
             sub={change_pct != null ? fmtPct(change_pct) : null}
           />
-          <SummaryCard
+          <StripCell
             label="Today"
             value={`${day_change >= 0 ? "+" : "−"}${fmtMoney(Math.abs(day_change))}`}
             tone={day_change > 0 ? "up" : day_change < 0 ? "down" : undefined}
@@ -331,79 +348,157 @@ function Portfolio() {
         <div className="market-section__head">
           <div className="market-section__title">Holdings</div>
         </div>
+
         {loading ? (
           <div className="pf-empty">Loading…</div>
         ) : holdings.length === 0 ? (
           <div className="pf-empty">
-            No holdings yet. Add a trade manually or import a TMS tradebook CSV.
+            <div className="pf-empty__title">No holdings yet</div>
+            <p>Add a trade manually, or import a TMS tradebook CSV to get started.</p>
+            <div className="pf-empty__actions">
+              <button type="button" className="pf-btn pf-btn--primary" onClick={() => setModal({})}>
+                <Plus size={13} /> Add holding
+              </button>
+              <button type="button" className="pf-btn pf-btn--ghost" onClick={() => fileRef.current?.click()}>
+                <DownloadSimple size={13} /> Import CSV
+              </button>
+            </div>
           </div>
         ) : (
-          <div className="pf-table-wrap">
-            <table className="mkt-table pf-table">
-              <thead>
-                <tr>
-                  <th>Symbol</th>
-                  <th className="pf-num">Qty</th>
-                  <th className="pf-num">Avg</th>
-                  <th className="pf-num">Last</th>
-                  <th className="pf-num">Value</th>
-                  <th className="pf-num">P&L</th>
-                  <th className="pf-num">Day</th>
-                  <th className="pf-num">Weight</th>
-                  <th aria-label="actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {holdings.map((h) => (
-                  <tr key={h.id}>
-                    <td>
-                      <button
-                        type="button"
-                        className="pf-symbol"
-                        onClick={() => navigate(`/chart?symbol=${h.symbol}`)}
-                        title="Open chart"
-                      >
-                        {h.symbol}
-                        <ArrowUpRight size={11} />
-                      </button>
-                      {h.note && <span className="pf-note">{h.note}</span>}
-                    </td>
-                    <td className="pf-num">{fmtNumber(h.quantity, 0)}</td>
-                    <td className="pf-num">{fmtNumber(h.avg_price)}</td>
-                    <td className="pf-num">
-                      {liveOn && h.livePrice != null ? (
-                        <Tone value={h.livePrice - h.close}>
-                          {fmtNumber(h.livePrice)}
-                          <span className="pf-live-tag">L</span>
-                        </Tone>
-                      ) : h.close != null ? (
-                        fmtNumber(h.close)
-                      ) : (
-                        "–"
-                      )}
-                    </td>
-                    <td className="pf-num">{h.value != null ? fmtMoney(h.value) : "–"}</td>
-                    <td className="pf-num">
-                      <Tone value={h.change}>{h.change != null ? `${h.change >= 0 ? "+" : ""}${fmtMoney(h.change)} · ${fmtPct(h.change_pct)}` : "–"}</Tone>
-                    </td>
-                    <td className="pf-num">
-                      <Tone value={h.day_change}>
-                        {h.day_change != null ? `${h.day_change >= 0 ? "+" : ""}${fmtMoney(h.day_change)}` : "–"}
-                      </Tone>
-                    </td>
-                    <td className="pf-num">{h.value != null ? fmtNumber(h.weight, 1) : "–"}%</td>
-                    <td className="pf-actions">
-                      <button type="button" className="pf-icon-btn" onClick={() => setModal({ ...h })} aria-label={`Edit ${h.symbol}`}>
-                        <PencilSimple size={13} />
-                      </button>
-                      <button type="button" className="pf-icon-btn" onClick={() => deleteHolding(h.id)} aria-label={`Remove ${h.symbol}`}>
-                        <TrashSimple size={13} />
-                      </button>
-                    </td>
+          <div className="pf-body">
+            <div className="pf-table-wrap pf-table-wrap--main">
+              <table className="mkt-table pf-table">
+                <thead>
+                  <tr>
+                    <th>Symbol</th>
+                    <th className="pf-num">Qty</th>
+                    <th className="pf-num">Avg</th>
+                    <th className="pf-num">Last</th>
+                    <th className="pf-num">Value</th>
+                    <th className="pf-num">P&L</th>
+                    <th className="pf-num">Day</th>
+                    <th className="pf-num">Weight</th>
+                    <th aria-label="actions" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {holdings.map((h) => (
+                    <tr key={h.id}>
+                      <td>
+                        <button
+                          type="button"
+                          className="pf-symbol"
+                          onClick={() => navigate(`/chart?symbol=${h.symbol}`)}
+                          title="Open chart"
+                        >
+                          {h.symbol}
+                          <ArrowUpRight size={11} />
+                        </button>
+                        {h.note && <span className="pf-note">{h.note}</span>}
+                      </td>
+                      <td className="pf-num">{fmtNumber(h.quantity, 0)}</td>
+                      <td className="pf-num">{fmtNumber(h.avg_price)}</td>
+                      <td className="pf-num">
+                        {liveOn && h.livePrice != null ? (
+                          <Tone value={h.livePrice - h.close}>
+                            {fmtNumber(h.livePrice)}
+                            <span className="pf-live-tag">L</span>
+                          </Tone>
+                        ) : h.close != null ? (
+                          fmtNumber(h.close)
+                        ) : (
+                          "–"
+                        )}
+                      </td>
+                      <td className="pf-num pf-num--strong">{h.value != null ? fmtMoney(h.value) : "–"}</td>
+                      <td className="pf-num">
+                        <Tone value={h.change}>{h.change != null ? `${h.change >= 0 ? "+" : ""}${fmtMoney(h.change)} · ${fmtPct(h.change_pct)}` : "–"}</Tone>
+                      </td>
+                      <td className="pf-num">
+                        <Tone value={h.day_change}>
+                          {h.day_change != null ? `${h.day_change >= 0 ? "+" : ""}${fmtMoney(h.day_change)}` : "–"}
+                        </Tone>
+                      </td>
+                      <td className="pf-num pf-weight">
+                        <span className="pf-weight__value">
+                          {h.value != null ? fmtNumber(h.weight, 1) : "–"}%
+                        </span>
+                        <span className="pf-weight__track" aria-hidden="true">
+                          <span
+                            className="pf-weight__fill"
+                            style={{ transform: `scaleX(${h.value != null ? Math.min(1, h.weight / 100) : 0})` }}
+                          />
+                        </span>
+                      </td>
+                      <td className="pf-actions">
+                        <button type="button" className="pf-icon-btn" onClick={() => setModal({ ...h })} aria-label={`Edit ${h.symbol}`}>
+                          <PencilSimple size={13} />
+                        </button>
+                        <button type="button" className="pf-icon-btn" onClick={() => deleteHolding(h.id)} aria-label={`Remove ${h.symbol}`}>
+                          <TrashSimple size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                {totals && (
+                  <tfoot>
+                    <tr className="pf-total">
+                      <td className="pf-total__label">Total</td>
+                      <td className="pf-num">{fmtNumber(totals.qty, 0)}</td>
+                      <td className="pf-num">–</td>
+                      <td className="pf-num">–</td>
+                      <td className="pf-num pf-num--strong">{fmtMoney(totals.value)}</td>
+                      <td className="pf-num">
+                        <Tone value={totals.change}>
+                          {`${totals.change >= 0 ? "+" : ""}${fmtMoney(totals.change)} · ${totals.changePct != null ? fmtPct(totals.changePct) : "–"}`}
+                        </Tone>
+                      </td>
+                      <td className="pf-num">
+                        <Tone value={totals.day_change}>
+                          {`${totals.day_change >= 0 ? "+" : ""}${fmtMoney(totals.day_change)}`}
+                        </Tone>
+                      </td>
+                      <td className="pf-num">100%</td>
+                      <td className="pf-actions" />
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+
+            <aside className="pf-rail">
+              <div className="pf-panel">
+                <div className="pf-panel__head">
+                  <span className="pf-panel__title">Allocation</span>
+                  <span className="pf-panel__count">{holdings.length} positions</span>
+                </div>
+                <div className="pf-alloc">
+                  {sortedHoldings.map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      className="pf-alloc__row"
+                      onClick={() => navigate(`/chart?symbol=${h.symbol}`)}
+                      title={`Open ${h.symbol} chart`}
+                    >
+                      <span className="pf-alloc__sym">{h.symbol}</span>
+                      <span className="pf-alloc__bar" aria-hidden="true">
+                        <span
+                          className="pf-alloc__fill"
+                          style={{ transform: `scaleX(${h.value != null ? Math.min(1, (h.weight || 0) / 100) : 0})` }}
+                        />
+                      </span>
+                      <span className="pf-alloc__pct">{h.value != null ? fmtNumber(h.weight, 1) : "–"}%</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="pf-panel__foot">
+                  <span>Total invested</span>
+                  <span className="pf-panel__foot-val">{fmtMoney(invested)}</span>
+                </div>
+              </div>
+            </aside>
           </div>
         )}
       </section>

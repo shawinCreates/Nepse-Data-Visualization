@@ -443,11 +443,13 @@ function ReadoutRail({ derived, live }) {
 /* Panels                                                              */
 /* ------------------------------------------------------------------ */
 
-function SectionHead({ title, note }) {
+function SectionHead({ title, note, live }) {
   return (
     <div className="panel__head">
       <h3 className="panel__title">{title}</h3>
-      {note && <span className="panel__note">{note}</span>}
+      {note && (
+        <span className={`panel__note${live ? " panel__note--live" : ""}`}>{note}</span>
+      )}
     </div>
   );
 }
@@ -458,7 +460,11 @@ function SectorPanel({ sectors, liveSectors, isOpen }) {
   const live = isOpen && !!liveSectors?.length;
   return (
     <section className="panel">
-      <SectionHead title="Sector Performance" note={`${rows.length} sectors · ${live ? "live" : "last recorded close"}`} />
+      <SectionHead
+        title="Sector Performance"
+        note={`${rows.length} sectors · ${live ? "live" : "last recorded close"}`}
+        live={live}
+      />
       {rows.length === 0 ? (
         <p className="panel__empty">No sector data yet</p>
       ) : (
@@ -657,7 +663,12 @@ function VolumeRows({ rows, kind }) {
 }
 
 function EmptyRows() {
-  return <p className="panel__empty">No data yet</p>;
+  return (
+    <div className="panel__empty">
+      <p>No data yet</p>
+      <p className="panel__empty-hint">A recorded snapshot appears after the first market poll.</p>
+    </div>
+  );
 }
 
 function LensCards({ derived, live, reveal }) {
