@@ -7,10 +7,16 @@ import { createDatafeed } from "./proDatafeed";
 import { disposeProChart, getProChartInstance } from "./proChartBridge";
 import { getProStyles } from "./proChartOptions";
 
-const PERIODS = [
+const DAILY_PERIODS = [
   { multiplier: 1, timespan: "day", text: "1D" },
   { multiplier: 1, timespan: "week", text: "1W" },
   { multiplier: 1, timespan: "month", text: "1M" },
+];
+
+const INTRADAY_PERIODS = [
+  { multiplier: 1, timespan: "minute", text: "1m" },
+  { multiplier: 5, timespan: "minute", text: "5m" },
+  { multiplier: 15, timespan: "minute", text: "15m" },
 ];
 
 function KlineProChart({ symbol, watermark = "SmartChart", onChartReady, onPeriodChange, isIndex = false, indexNames = [], theme = "dark" }) {
@@ -34,11 +40,11 @@ function KlineProChart({ symbol, watermark = "SmartChart", onChartReady, onPerio
       locale: "en-US",
       timezone: "Asia/Kathmandu",
       symbol: { ticker: symbol, shortName: symbol, name: symbol },
-      period: PERIODS[0],
-      periods: PERIODS,
+      period: DAILY_PERIODS[0],
+      periods: isIndex ? DAILY_PERIODS : [...INTRADAY_PERIODS, ...DAILY_PERIODS],
       drawingBarVisible: true,
       mainIndicators: [],
-      subIndicators: isIndex ? [] : ["VOL"],
+      subIndicators: ["VOL"],
       datafeed: createDatafeed({
         isIndex,
         indexNames,

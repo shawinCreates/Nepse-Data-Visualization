@@ -18,6 +18,8 @@ import {
   onIndicatorToggle,
 } from "../components/KlineProChart/proChartBridge";
 import { getFullBars } from "../components/KlineProChart/proDatafeed";
+import ChartSearch from "../components/ChartSearch";
+import { useLiveMarket } from "../hooks/useLiveMarket";
 import { API_BASE_URL } from "../api/config";
 import { fmtCompact, fmtNumber } from "../lib/format";
 import { useTheme } from "../theme";
@@ -47,13 +49,14 @@ function loadPersisted() {
 
 function Charts() {
   const { theme } = useTheme();
+  const { live } = useLiveMarket({ includeQuotes: true });
   const persisted = useMemo(loadPersisted, []);
   const [symbols, setSymbols] = useState([]);
   const [indexNames, setIndexNames] = useState([]);
+  const [catalog, setCatalog] = useState([]);
   const [indexQuotes, setIndexQuotes] = useState({});
   const [quotes, setQuotes] = useState({});
   const [visibleCount, setVisibleCount] = useState(INITIAL_LOAD);
-  const [query, setQuery] = useState("");
   const [symbol, setSymbol] = useState("");
   const [kind, setKind] = useState("index");
   const [stats, setStats] = useState(null);
@@ -72,10 +75,11 @@ function Charts() {
   useEffect(() => {
     (async () => {
       try {
-        const [symbolsRes, quotesRes, indicesRes] = await Promise.all([
+        const [symbolsRes, quotesRes, indicesRes, catalogRes] = await Promise.all([
           fetch(`${API_BASE_URL}/stocks`),
           fetch(`${API_BASE_URL}/stocks/latest`),
           fetch(`${API_BASE_URL}/market/indices/summary`),
+          fetch(`${API_BASE_URL}/securities`),
         ]);
         if (!symbolsRes.ok) throw new Error(`API error: ${symbolsRes.status}`);
         if (!quotesRes.ok) throw new Error(`API error: ${quotesRes.status}`);
@@ -87,6 +91,8 @@ function Charts() {
           indexList = await indicesRes.json();
           indexQuoteMap = Object.fromEntries(indexList.map((i) => [i.name, i]));
         }
+        let catalogList = [];
+        if (catalogRes.ok) catalogList = await catalogRes.json();
 
         const paramSymbol = searchParams.get("symbol");
         let initial = "";
@@ -112,6 +118,9 @@ function Charts() {
         setKind(initialKind);
         if (Array.isArray(list) && list.length > 0) {
           setSymbols(list);
+        }
+        if (Array.isArray(catalogList) && catalogList.length > 0) {
+          setCatalog(catalogList);
         }
         setIndexNames(indexList.map((i) => i.name));
         setIndexQuotes(indexQuoteMap);
@@ -154,7 +163,7 @@ function Charts() {
               low: last.low,
               close: last.close,
               previous_close: prev?.close ?? null,
-              volume: null,
+              volume: last.volume,
               turnover: last.turnover,
               transactions: null,
               vwap: null,
@@ -242,7 +251,7 @@ function Charts() {
 
   useEffect(() => {
     if (!chart) return;
-    if (!acpOn || kind !== "stock") {
+    if (!acpOn) {
       clearPatternOverlays(chart);
       return;
     }
@@ -253,7 +262,7 @@ function Charts() {
       settings: acpSettings,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chart, acpOn, kind, symbol, period, theme, acpSettings]);
+  }, [chart, acpOn, symbol, period, theme, acpSettings]);
 
   const toggleAcp = () => {
     if (!chart) return;
@@ -277,15 +286,28 @@ function Charts() {
     }
   }, [symbol, kind]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toUpperCase();
-    return q ? symbols.filter((s) => s.includes(q)) : symbols;
-  }, [symbols, query]);
+  const filtered = useMemo(() => symbols, [symbols]);
 
-  const filteredIndexes = useMemo(() => {
-    const q = query.trim().toUpperCase();
-    return q ? indexNames.filter((n) => n.toUpperCase().includes(q)) : indexNames;
-  }, [indexNames, query]);
+  const filteredIndexes = useMemo(() => indexNames, [indexNames]);
+
+  // Live index/movers preview while the market is open (recorded summary
+  // still drives turnover/volume, which the live feed does not carry).
+  const liveQuotesMap = useMemo(() => {
+    const map = {};
+    for (const q of live?.quotes || []) map[q.symbol] = q;
+    return map;
+  }, [live]);
+
+  const liveIdx = useMemo(() => {
+    const map = {};
+    for (const idx of live?.index || []) map[idx.name] = idx;
+    const stocks = { ...liveQuotesMap };
+    for (const q of live?.top?.gainers || []) stocks[q.symbol] = q;
+    for (const q of live?.top?.losers || []) stocks[q.symbol] = q;
+    for (const q of live?.top?.turnover || []) stocks[q.symbol] = q;
+    for (const q of live?.top?.volume || []) stocks[q.symbol] = q;
+    return { index: map, stocks };
+  }, [live, liveQuotesMap]);
 
   const changePct =
     stats && stats.previous_close
@@ -305,34 +327,38 @@ function Charts() {
       transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
     >
       <aside className="pro-sidebar">
-        <input
-          className="pro-search"
-          type="search"
-          placeholder="Search symbol…"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setVisibleCount(INITIAL_LOAD);
+        <ChartSearch
+          catalog={catalog}
+          quotes={quotes}
+          indexQuotes={indexQuotes}
+          liveQuotes={liveQuotesMap}
+          liveIdx={liveIdx}
+          onSelect={({ symbol: sym, kind: k }) => {
+            setSymbol(sym);
+            setKind(k);
           }}
         />
         <div className="pro-watchlist">
-          {loading ? (
-            <div className="pro-watchlist__status">Loading…</div>
-          ) : filteredIndexes.length === 0 && filtered.length === 0 ? (
-            <div className="pro-watchlist__status">No matches</div>
-          ) : (
+              {loading ? (
+                <div className="pro-watchlist__status">Loading…</div>
+              ) : filteredIndexes.length === 0 && filtered.length === 0 ? (
+                <div className="pro-watchlist__status">No matches</div>
+              ) : (
             <>
               {filteredIndexes.length > 0 && (
                 <>
                   <div className="pro-watchlist__group">Indices</div>
                   {filteredIndexes.map((name) => {
                     const q = indexQuotes[name];
-                    const qTone = q?.percent_change == null ? "" : q.percent_change > 0 ? "up" : q.percent_change < 0 ? "down" : "flat";
+                    const lq = liveIdx.index[name];
+                    const pct = lq?.change_pct ?? q?.percent_change;
+                    const liveNow = lq?.change_pct != null;
+                    const qTone = pct == null ? "" : pct > 0 ? "up" : pct < 0 ? "down" : "flat";
                     return (
                       <button
                         key={name}
                         type="button"
-                        className={`pro-watchlist__item${symbol === name ? " pro-watchlist__item--active" : ""}`}
+                        className={`pro-watchlist__item pro-watchlist__item--index${symbol === name ? " pro-watchlist__item--active" : ""}`}
                         onClick={() => {
                           setSymbol(name);
                           setKind("index");
@@ -340,9 +366,14 @@ function Charts() {
                       >
                         <span className="pro-watchlist__ticker">{name}</span>
                         <span className={`pro-watchlist__change pro-watchlist__change--${qTone}`}>
-                          {q?.percent_change == null
+                          {liveNow && (
+                            <span className="pro-watchlist__live" title="Live value">
+                              {fmtNumber(lq.value)}
+                            </span>
+                          )}
+                          {pct == null
                             ? ""
-                            : `${q.percent_change >= 0 ? "+" : ""}${q.percent_change.toFixed(2)}%`}
+                            : `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`}
                         </span>
                       </button>
                     );
@@ -379,7 +410,7 @@ function Charts() {
             </>
           )}
         </div>
-        {kind === "stock" && query.trim() === "" && filtered.length > visibleCount && (
+        {kind === "stock" && filtered.length > visibleCount && (
           <button
             type="button"
             className="pro-watchlist__more"
@@ -401,54 +432,44 @@ function Charts() {
 
           {stats && (
             <div className="pro-stats">
-              <Stat
-                label="Close"
-                value={fmtNumber(stats.close)}
-                tone={changeTone}
-              />
+              <Stat label="Close" value={fmtNumber(stats.close)} tone={changeTone} />
               <Stat
                 label="Change"
                 value={`${changePct == null ? "–" : `${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%`}`}
                 tone={changeTone}
               />
-              <Stat label="Open" value={fmtNumber(stats.open)} />
-              <Stat label="High" value={fmtNumber(stats.high)} tone="up" />
-              <Stat label="Low" value={fmtNumber(stats.low)} tone="down" />
-              <Stat label="Volume" value={fmtCompact(stats.volume)} />
-              <Stat label="Turnover" value={fmtCompact(stats.turnover)} />
-              <Stat
-                label="Transactions"
-                value={stats.transactions != null ? fmtNumber(stats.transactions, 0) : "–"}
-              />
-              <Stat
-                label="52W High"
-                value={high52 != null ? fmtNumber(high52) : "–"}
-                tone="up"
-              />
-              <Stat
-                label="52W Low"
-                value={low52 != null ? fmtNumber(low52) : "–"}
-                tone="down"
-              />
-              <Stat
-                label={avg120 != null ? "Avg 120D" : "Avg Vol 20D"}
-                value={avg120 != null ? fmtNumber(avg120) : rangeStats ? fmtCompact(rangeStats.avgVolume20) : "–"}
-              />
+              {stats.open != null && <Stat label="Open" value={fmtNumber(stats.open)} />}
+              {stats.high != null && <Stat label="High" value={fmtNumber(stats.high)} tone="up" />}
+              {stats.low != null && <Stat label="Low" value={fmtNumber(stats.low)} tone="down" />}
+              {stats.volume != null && <Stat label="Volume" value={fmtCompact(stats.volume)} />}
+              {stats.turnover != null && <Stat label="Turnover" value={fmtCompact(stats.turnover)} />}
+              {stats.transactions != null && (
+                <Stat label="Transactions" value={fmtNumber(stats.transactions, 0)} />
+              )}
+              {high52 != null && <Stat label="52W High" value={fmtNumber(high52)} tone="up" />}
+              {low52 != null && <Stat label="52W Low" value={fmtNumber(low52)} tone="down" />}
+              {(avg120 != null || rangeStats?.avgVolume20 != null) && (
+                <Stat
+                  label={avg120 != null ? "Avg 120D" : "Avg Vol 20D"}
+                  value={avg120 != null ? fmtNumber(avg120) : fmtCompact(rangeStats.avgVolume20)}
+                />
+              )}
             </div>
           )}
 
-          {kind === "stock" && (
-            <div className="pro-header__tools">
-              <button
-                type="button"
-                className={`pro-tool-btn${ordersOpen ? " pro-tool-btn--on" : ""}`}
-                onClick={() => setOrdersOpen((o) => !o)}
-                aria-expanded={ordersOpen}
-                aria-pressed={ordersOpen}
-                title="Open order target panel"
-              >
-                TARGETS
-              </button>
+<div className="pro-header__tools">
+              {kind === "stock" && (
+                <button
+                  type="button"
+                  className={`pro-tool-btn${ordersOpen ? " pro-tool-btn--on" : ""}`}
+                  onClick={() => setOrdersOpen((o) => !o)}
+                  aria-expanded={ordersOpen}
+                  aria-pressed={ordersOpen}
+                  title="Open order target panel"
+                >
+                  TARGETS
+                </button>
+              )}
               <button
                 type="button"
                 className={`pro-tool-btn${anaOpen ? " pro-tool-btn--on" : ""}`}
@@ -481,7 +502,6 @@ function Charts() {
 
               <span className="pro-tools__divider" aria-hidden="true" />
             </div>
-          )}
         </header>
 
         <div className="pro-chart-wrap">
@@ -510,7 +530,7 @@ function Charts() {
         </div>
       )}
 
-      {anaOpen && kind === "stock" && (
+      {anaOpen && (
         <div className="ord-backdrop" onClick={() => setAnaOpen(false)}>
           <div className="an-panel-wrap" onClick={(e) => e.stopPropagation()}>
             <AnalysisPanel symbol={symbol} onClose={() => setAnaOpen(false)} />
@@ -518,7 +538,7 @@ function Charts() {
         </div>
       )}
 
-      {acpPanelOpen && kind === "stock" && (
+      {acpPanelOpen && (
         <div className="ord-backdrop" onClick={() => setAcpPanelOpen(false)}>
           <div className="acp-settings-panel" onClick={(e) => e.stopPropagation()}>
             <div className="acp-settings-panel__head">

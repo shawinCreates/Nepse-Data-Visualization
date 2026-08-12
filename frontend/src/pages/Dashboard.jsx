@@ -12,6 +12,7 @@ import {
 } from "@phosphor-icons/react";
 
 import { API_BASE_URL } from "../api/config";
+import { useLiveMarket } from "../hooks/useLiveMarket";
 import {
   fmtInt,
   fmtMoney,
@@ -170,44 +171,19 @@ function useNptClock() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Session strip + ticker                                              */
+/* Session strip                                                       */
 /* ------------------------------------------------------------------ */
 
-function Ticker({ items }) {
-  if (!items || items.length === 0) return null;
-  const run = items.concat(items);
-  return (
-    <div className="ticker" aria-hidden="true">
-      <div className="ticker__track">
-        {run.map((item, i) => (
-          <span className="ticker__item" key={`${item.symbol}-${i}`}>
-            <span className="ticker__symbol">{item.symbol}</span>
-            <span className={`ticker__pct ticker__pct--${item.tone}`}>
-              {item.pct >= 0 ? "+" : ""}{item.pct.toFixed(2)}%
-            </span>
-            <span className="ticker__sep">·</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function SessionStrip({ date, gainers, losers }) {
+function SessionStrip({ date, live }) {
   const clock = useNptClock();
+  const isOpen = Boolean(live?.is_open);
 
-  const items = useMemo(() => {
-    const build = (rows) =>
-      (rows || [])
-        .filter((r) => r.change_percent != null)
-        .slice(0, 7)
-        .map((r) => ({
-          symbol: r.symbol,
-          pct: Number(r.change_percent),
-          tone: r.change_percent > 0 ? "up" : r.change_percent < 0 ? "down" : "flat",
-        }));
-    return [...build(gainers), ...build(losers)];
-  }, [gainers, losers]);
+  const asOf = useMemo(() => {
+    if (isOpen && live?.fetched_at_utc) {
+      return `data as of ${NPT_CLOCK_FMT.format(new Date(live.fetched_at_utc))} NPT`;
+    }
+    return `data as of ${fmtDateTitle(date) || "—"}`;
+  }, [isOpen, live, date]);
 
   return (
     <div className="session-strip">
@@ -217,16 +193,60 @@ function SessionStrip({ date, gainers, losers }) {
           <span className="session-clock__zone">NPT</span>
         </span>
         <span className="session-date">
-          <span className="session-status session-status--closed">
+          <span className={`session-status ${isOpen ? "session-status--open" : "session-status--closed"}`}>
             <span className="session-status__dot" />
-            RECORDED SESSION
+            {isOpen ? "LIVE · OPEN" : "RECORDED SESSION"}
           </span>
           <span className="session-date__sep">·</span>
-          data as of {fmtDateTitle(date) || "—"}
+          {asOf}
         </span>
       </div>
-      <Ticker items={items} />
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Live market                                                         */
+/* ------------------------------------------------------------------ */
+
+function LiveIndices({ indices }) {
+  if (!indices || indices.length === 0) return null;
+  // The hero already shows the main NEPSE index — keep the grid to the
+  // sub-indices so the same value isn't rendered twice.
+  const rows = indices.filter((i) => i.name !== "NEPSE Index").slice(0, 4);
+  if (rows.length === 0) return null;
+  return (
+    <div className="live-indices" role="list" aria-label="Live indices">
+      {rows.map((idx) => {
+        const pct = idx.change_pct;
+        const tone = pct > 0 ? "up" : pct < 0 ? "down" : "flat";
+        return (
+          <div className="live-indices__cell" role="listitem" key={idx.name}>
+            <span className="live-indices__name">{idx.name.replace(/ Index$|SubIndex$/, "")}</span>
+            <span className={`live-indices__value ${tone}`}>{fmtNumber(idx.value)}</span>
+            <span className={`live-indices__pct ${tone}`}>{fmtPct(pct)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function LiveMarket({ live }) {
+  if (!live || !live?.is_open) return null;
+
+  return (
+    <section className="panel live-movers" aria-label="Live market">
+      <div className="panel__head">
+        <h3 className="panel__title">LIVE MARKET</h3>
+        <span className="panel__note">
+          {live.fetched_at_utc
+            ? `as of ${fmtDateTitle(live.fetched_at_utc.slice(0, 10))} · ${live.fetched_at_utc.slice(11, 19)} UTC`
+            : ""}
+        </span>
+      </div>
+      <LiveIndices indices={live.index} />
+    </section>
   );
 }
 
@@ -234,9 +254,39 @@ function SessionStrip({ date, gainers, losers }) {
 /* Hero                                                                */
 /* ------------------------------------------------------------------ */
 
-function Hero({ derived }) {
+function Hero({ derived, live }) {
   const navigate = useNavigate();
-  const { last, prevClose, change, pct } = derived;
+
+  // Live NEPSE index takes over the hero while the market is open; the
+  // recorded session is used otherwise.
+  const liveNepse = useMemo(() => {
+    if (!live?.is_open) return null;
+    return (live.index || []).find((i) => i.name === "NEPSE Index") || null;
+  }, [live]);
+
+  const { last, prevClose, change, pct, chip } = useMemo(() => {
+    if (liveNepse) {
+      const value = liveNepse.value;
+      const lpct = liveNepse.change_pct;
+      const lprev = lpct != null && value != null ? value / (1 + lpct / 100) : null;
+      const time = live.fetched_at_utc ? NPT_CLOCK_FMT.format(new Date(live.fetched_at_utc)) : "";
+      return {
+        last: { close: value, high: liveNepse.high, low: liveNepse.low },
+        prevClose: lprev,
+        change: liveNepse.change,
+        pct: lpct,
+        chip: time ? `LIVE · ${time} NPT` : "LIVE",
+      };
+    }
+    return {
+      last: derived.last,
+      prevClose: derived.prevClose,
+      change: derived.change,
+      pct: derived.pct,
+      chip: fmtDateTitle(derived.date),
+    };
+  }, [liveNepse, live, derived]);
+
   const up = (pct ?? 0) >= 0;
   const tone = pct == null ? "flat" : up ? "up" : "down";
   const counted = useCountUp(last?.close);
@@ -249,7 +299,7 @@ function Hero({ derived }) {
           NEPSE INDEX
           <span className="hero__date-chip">
             <CalendarBlank size={12} weight="fill" aria-hidden="true" />
-            {fmtDateTitle(derived.date)}
+            {chip}
           </span>
         </span>
         <div className="hero__row">
@@ -328,13 +378,63 @@ function ReadoutCell({ label, value, tone, format, hint }) {
 
 const RECORDED_HINT = "From the recorded NEPSE session summary — not live data.";
 
-function ReadoutRail({ derived }) {
+function BreadthPanel({ breadth, liveBreadth }) {
+  const b = liveBreadth ?? breadth;
+  if (!b) return null;
+  const live = !!liveBreadth;
+  const total = b.total ?? (b.advancers ?? 0) + (b.decliners ?? 0) + (b.unchanged ?? 0);
+  return (
+    <section className="panel breadth-panel" aria-label="Market breadth">
+      <SectionHead
+        title="Market Breadth"
+        tag={live ? "LIVE" : null}
+        note={live ? "From the live tick feed" : "Last recorded session"}
+      />
+      <div className="breadth">
+        <div className="breadth__cell breadth__cell--up">
+          <span className="breadth__num">{b.advancers ?? "–"}</span>
+          <span className="breadth__label">ADVANCERS</span>
+        </div>
+        <div className="breadth__cell breadth__cell--down">
+          <span className="breadth__num">{b.decliners ?? "–"}</span>
+          <span className="breadth__label">DECLINERS</span>
+        </div>
+        <div className="breadth__cell breadth__cell--flat">
+          <span className="breadth__num">{b.unchanged ?? "–"}</span>
+          <span className="breadth__label">UNCHANGED</span>
+        </div>
+        <div className="breadth__cell breadth__cell--total">
+          <span className="breadth__num">{total != null ? fmtInt(total) : "–"}</span>
+          <span className="breadth__label">TOTAL TRADED</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ReadoutRail({ derived, live }) {
+  const open = Boolean(live?.is_open);
+  const liveTotals = live?.totals ?? null;
+  const hasLiveTurnover = open && liveTotals && liveTotals.turnover > 0;
+  const hasLiveVolume = open && liveTotals && liveTotals.volume > 0;
+  const liveHint = "Live session totals from the NEPSE tick feed.";
+  const recHint = open ? "Last recorded session summary — updates when the market closes." : RECORDED_HINT;
   return (
     <div className="readout" aria-label="Session readout">
-      <ReadoutCell label="TURNOVER" value={derived.turnover} format={fmtMoney} hint={RECORDED_HINT} />
-      <ReadoutCell label="SHARES TRADED" value={derived.shares} format={fmtVolume} hint={RECORDED_HINT} />
-      <ReadoutCell label="TRANSACTIONS" value={derived.transactions} hint={RECORDED_HINT} />
-      <ReadoutCell label="SCRIPS" value={derived.scrips} hint={RECORDED_HINT} />
+      <ReadoutCell
+        label="TURNOVER"
+        value={hasLiveTurnover ? liveTotals.turnover : derived.turnover}
+        format={fmtMoney}
+        hint={hasLiveTurnover ? liveHint : recHint}
+      />
+      <ReadoutCell
+        label="SHARES TRADED"
+        value={hasLiveVolume ? liveTotals.volume : derived.shares}
+        format={fmtVolume}
+        hint={hasLiveVolume ? liveHint : recHint}
+      />
+      <ReadoutCell label="TRANSACTIONS" value={derived.transactions} format={fmtInt} hint={recHint} />
+      <ReadoutCell label="SCRIPS TRADED" value={derived.scrips} format={fmtInt} hint={recHint} />
     </div>
   );
 }
@@ -352,12 +452,14 @@ function SectionHead({ title, note }) {
   );
 }
 
-function SectorPanel({ sectors }) {
+function SectorPanel({ sectors, liveSectors, isOpen }) {
   const navigate = useNavigate();
+  const rows = isOpen && liveSectors?.length ? liveSectors : sectors;
+  const live = isOpen && !!liveSectors?.length;
   return (
     <section className="panel">
-      <SectionHead title="Sector Performance" note={`${sectors.length} sectors · recorded close`} />
-      {sectors.length === 0 ? (
+      <SectionHead title="Sector Performance" note={`${rows.length} sectors · ${live ? "live" : "last recorded close"}`} />
+      {rows.length === 0 ? (
         <p className="panel__empty">No sector data yet</p>
       ) : (
         <div className="sector-table" role="table" aria-label="Sector performance">
@@ -367,9 +469,11 @@ function SectorPanel({ sectors }) {
             <span role="columnheader">High</span>
             <span role="columnheader">Low</span>
             <span role="columnheader">Close</span>
+            <span role="columnheader">Turnover</span>
+            <span role="columnheader">Shares</span>
             <span role="columnheader">Chg%</span>
           </div>
-          {sectors.map((s, i) => {
+          {rows.map((s, i) => {
             const positive = s.pct >= 0;
             return (
               <button
@@ -383,10 +487,12 @@ function SectorPanel({ sectors }) {
                 <span className="sector-row__name">
                   {SECTOR_META[s.name]?.short ?? s.name}
                 </span>
-                <span className="sector-row__num">{fmtNumber(s.open)}</span>
-                <span className="sector-row__num">{fmtNumber(s.high)}</span>
-                <span className="sector-row__num">{fmtNumber(s.low)}</span>
+                <span className="sector-row__num">{s.open != null ? fmtNumber(s.open) : "–"}</span>
+                <span className="sector-row__num">{s.high != null ? fmtNumber(s.high) : "–"}</span>
+                <span className="sector-row__num">{s.low != null ? fmtNumber(s.low) : "–"}</span>
                 <span className="sector-row__num sector-row__num--close">{fmtNumber(s.close)}</span>
+                <span className="sector-row__num">{s.turnover != null ? fmtMoney(s.turnover) : "–"}</span>
+                <span className="sector-row__num">{s.volume != null ? fmtVolume(s.volume) : "–"}</span>
                 <span className={`sector-row__pct sector-row__pct--${positive ? "up" : "down"}`}>
                   {fmtPct(s.pct)}
                 </span>
@@ -412,9 +518,9 @@ const LENS_TABS = {
     { id: "gainers", label: "Top Gainers" },
     { id: "losers", label: "Top Losers" },
   ],
-  volume: [
+  activity: [
     { id: "turnover", label: "Top Turnover" },
-    { id: "transactions", label: "Top Transactions" },
+    { id: "volume", label: "Top Volume" },
   ],
 };
 
@@ -432,12 +538,12 @@ function LensRow({ symbol, company, value, tone, onClick }) {
   );
 }
 
-function LensCard({ title, tabs, panes }) {
+function LensCard({ title, note, tabs, panes }) {
   const [active, setActive] = useState(tabs[0].id);
 
   return (
     <section className="panel lens">
-      <SectionHead title={title} />
+      <SectionHead title={title} note={note} />
       <div className="lens__tabs" role="tablist" aria-label={title}>
         {tabs.map((t) => (
           <button
@@ -479,15 +585,15 @@ function FlowRows({ rows, fill }) {
   return top.map((b) => (
     <div className="flow-row flow-row--lens" key={`${fill}-${b.broker_code}`}>
       <span className="flow-row__rank">{b.broker_code}</span>
-      <div className="flow-row__main">
-        <span className="flow-row__name">{b.broker_name}</span>
+      <span className="flow-row__main">
+        <span className="flow-row__name">{b.broker_name || `Broker ${b.broker_code}`}</span>
         <span className="flow-row__track" aria-hidden="true">
           <span
             className={`flow-row__fill flow-row__fill--${tone}`}
             style={{ transform: `scaleX(${Math.abs(b.difference) / maxAbs})` }}
           />
         </span>
-      </div>
+      </span>
       <span className={`flow-row__amount flow-row__amount--${tone}`}>
         {fmtMoney(Math.abs(b.difference))}
       </span>
@@ -508,22 +614,25 @@ function MoverRows({ rows }) {
         <span>CHG%</span>
       </div>
       {(rows || []).map((r) => {
-        const tone = r.change_percent == null ? "flat" : r.change_percent >= 0 ? "up" : "down";
+        const changePct = r.change_percent ?? r.change_pct;
+        const tone = changePct == null ? "flat" : changePct >= 0 ? "up" : "down";
+        const name = r.company_name || r.security_name || r.symbol;
+        const close = r.close ?? r.ltp;
         return (
           <button
             type="button"
             className="mover-row"
             key={r.symbol}
-            title={`${r.company_name || r.symbol} — open chart`}
+            title={`${name} — open chart`}
             onClick={() => navigate(`/chart?symbol=${encodeURIComponent(r.symbol)}&kind=stock`)}
           >
             <span className="mover-row__sym">{r.symbol}</span>
             <span className="mover-row__cell">{fmtNumber(r.open)}</span>
             <span className="mover-row__cell">{fmtNumber(r.high)}</span>
             <span className="mover-row__cell">{fmtNumber(r.low)}</span>
-            <span className={`mover-row__cell mover-row__cell--close ${tone}`}>{fmtNumber(r.close)}</span>
+            <span className={`mover-row__cell mover-row__cell--close ${tone}`}>{fmtNumber(close)}</span>
             <span className={`mover-row__pct mover-row__pct--${tone}`}>
-              {r.change_percent != null ? `${r.change_percent >= 0 ? "+" : ""}${r.change_percent.toFixed(2)}%` : "–"}
+              {changePct != null ? `${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%` : "–"}
             </span>
           </button>
         );
@@ -534,13 +643,14 @@ function MoverRows({ rows }) {
 
 function VolumeRows({ rows, kind }) {
   const navigate = useNavigate();
-  return (rows || []).map((r) => (
+  const fmt = (r) =>
+    kind === "turnover" ? fmtMoney(r.turnover) : fmtVolume(r.volume);  return (rows || []).map((r) => (
     <LensRow
       key={r.symbol}
       symbol={r.symbol}
       company={r.company_name}
       tone="flat"
-      value={kind === "turnover" ? fmtMoney(r.turnover) : fmtInt(r.transactions)}
+      value={fmt(r)}
       onClick={() => navigate(`/chart?symbol=${encodeURIComponent(r.symbol)}&kind=stock`)}
     />
   ));
@@ -550,23 +660,33 @@ function EmptyRows() {
   return <p className="panel__empty">No data yet</p>;
 }
 
-function LensCards({ derived, reveal }) {
+function LensCards({ derived, live, reveal }) {
   const has = (rows) => (rows && rows.length ? rows : null);
+  const isOpen = Boolean(live?.is_open);
+  const liveTop = live?.top;
+  const movers = isOpen
+    ? { gainers: has(liveTop?.gainers), losers: has(liveTop?.losers) }
+    : { gainers: has(derived.topGainers), losers: has(derived.topLosers) };
+  const activity = isOpen
+    ? { turnover: has(liveTop?.turnover), volume: has(liveTop?.volume) }
+    : { turnover: has(derived.turnoverRows), volume: has(derived.volumeRows) };
+  const flow = has(derived.brokerRows);
 
   return (
     <>
       <Reveal className="col-4" variants={reveal}>
         <LensCard
           title="Smart Money Flow"
+          note={derived?.date ? `As of ${derived.date}` : undefined}
           tabs={LENS_TABS.flow}
           panes={{
-            buyers: has(derived.brokerRows) ? (
-              <FlowRows rows={derived.brokerRows} fill="buyers" />
+            buyers: flow ? (
+              <FlowRows rows={flow} fill="buyers" />
             ) : (
               <EmptyRows />
             ),
-            sellers: has(derived.brokerRows) ? (
-              <FlowRows rows={derived.brokerRows} fill="sellers" />
+            sellers: flow ? (
+              <FlowRows rows={flow} fill="sellers" />
             ) : (
               <EmptyRows />
             ),
@@ -578,23 +698,23 @@ function LensCards({ derived, reveal }) {
           title="Movers"
           tabs={LENS_TABS.movers}
           panes={{
-            gainers: has(derived.topGainers) ? <MoverRows rows={derived.topGainers} /> : <EmptyRows />,
-            losers: has(derived.topLosers) ? <MoverRows rows={derived.topLosers} /> : <EmptyRows />,
+            gainers: movers.gainers ? <MoverRows rows={movers.gainers} /> : <EmptyRows />,
+            losers: movers.losers ? <MoverRows rows={movers.losers} /> : <EmptyRows />,
           }}
         />
       </Reveal>
       <Reveal className="col-4" variants={reveal}>
         <LensCard
           title="Activity"
-          tabs={LENS_TABS.volume}
+          tabs={LENS_TABS.activity}
           panes={{
-            turnover: has(derived.turnoverRows) ? (
-              <VolumeRows rows={derived.turnoverRows} kind="turnover" />
+            turnover: activity.turnover ? (
+              <VolumeRows rows={activity.turnover} kind="turnover" />
             ) : (
               <EmptyRows />
             ),
-            transactions: has(derived.transactionsRows) ? (
-              <VolumeRows rows={derived.transactionsRows} kind="transactions" />
+            volume: activity.volume ? (
+              <VolumeRows rows={activity.volume} kind="volume" />
             ) : (
               <EmptyRows />
             ),
@@ -605,14 +725,16 @@ function LensCards({ derived, reveal }) {
   );
 }
 
-function DashFooter() {
+function DashFooter({ isOpen }) {
   return (
     <footer className="dash-footer">
       <div className="dash-footer__zone">
         <Globe size={14} aria-hidden="true" />
         <span>www.smartchart.com.np</span>
       </div>
-      <div className="dash-footer__zone">Recorded session data · Source: NEPSE</div>
+      <div className="dash-footer__zone">
+        {isOpen ? "Live market data · Source: NEPSE" : "Recorded session data · Source: NEPSE"}
+      </div>
       <div className="dash-footer__zone">
         <span className="dash-footer__pill">SMART CHART</span>
       </div>
@@ -625,6 +747,7 @@ function DashFooter() {
 /* ------------------------------------------------------------------ */
 
 function Dashboard() {
+  const { live, liveError } = useLiveMarket();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const reveal = useRevealVariants();
@@ -633,26 +756,26 @@ function Dashboard() {
     let cancelled = false;
     let timer;
     const load = async () => {
-      const [overviewRes, sectorsRes, gainersRes, losersRes, turnoversRes, transactionsRes, brokersRes] =
+      const [overviewRes, sectorsRes, gainersRes, losersRes, turnoversRes, volumeRes, brokersRes] =
         await Promise.allSettled([
           fetch(`${API_BASE_URL}/market/overview`),
           fetch(`${API_BASE_URL}/market/indices/summary`),
           fetch(`${API_BASE_URL}/market/top/gainers`),
           fetch(`${API_BASE_URL}/market/top/losers`),
           fetch(`${API_BASE_URL}/market/top/turnovers`),
-          fetch(`${API_BASE_URL}/market/top/transactions`),
+          fetch(`${API_BASE_URL}/market/top/volume`),
           fetch(`${API_BASE_URL}/market/brokers`),
         ]);
 
       const ok = (r) => r.status === "fulfilled" && r.value.ok;
       const json = async (r) => (ok(r) ? r.value.json() : null);
-      const [overview, indices, gainers, losers, turnovers, transactions, brokers] = await Promise.all([
+      const [overview, indices, gainers, losers, turnovers, volume, brokers] = await Promise.all([
         json(overviewRes),
         json(sectorsRes),
         json(gainersRes),
         json(losersRes),
         json(turnoversRes),
-        json(transactionsRes),
+        json(volumeRes),
         json(brokersRes),
       ]);
 
@@ -661,7 +784,7 @@ function Dashboard() {
         setError("Market data is currently unavailable. Try again shortly.");
         return;
       }
-      setData({ overview, indices, gainers, losers, turnovers, transactions, brokers });
+      setData({ overview, indices, gainers, losers, turnovers, volume, brokers });
       setError(null);
     };
     load();
@@ -674,7 +797,7 @@ function Dashboard() {
 
   const derived = useMemo(() => {
     if (!data) return null;
-    const { overview, indices, gainers, losers, turnovers, transactions, brokers } = data;
+    const { overview, indices, gainers, losers, turnovers, volume, brokers } = data;
 
     const nsepse = (indices || []).find((s) => s.name === "NEPSE Index") || null;
     const last = nsepse ? { close: nsepse.close, high: nsepse.high, low: nsepse.low } : null;
@@ -691,6 +814,8 @@ function Dashboard() {
         high: s.high ?? null,
         low: s.low ?? null,
         close: s.close ?? null,
+        turnover: s.turnover ?? null,
+        volume: s.volume ?? null,
       }))
       .filter((s) => s.pct != null)
       .sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
@@ -698,7 +823,7 @@ function Dashboard() {
     const topGainers = (gainers?.rows || []).slice(0, 10);
     const topLosers = (losers?.rows || []).slice(0, 10);
     const turnoverRows = (turnovers?.rows || []).slice(0, 10);
-    const transactionsRows = (transactions?.rows || []).slice(0, 10);
+    const volumeRows = (volume?.rows || []).slice(0, 10);
 
     const brokerRows = brokers?.rows || [];
 
@@ -717,10 +842,34 @@ function Dashboard() {
       topGainers,
       topLosers,
       turnoverRows,
-      transactionsRows,
+      volumeRows,
       brokerRows,
     };
   }, [data]);
+
+  // Live sector performance (sub-indices) takes over the sector panel
+  // while the market is open; falls back to the recorded session. The live
+  // feed only carries value/change, so recorded OHLC fills the gaps.
+  const liveSectors = useMemo(() => {
+    if (!live?.is_open || !live?.sectors?.length) return null;
+    const recorded = new Map((derived?.sectors ?? []).map((s) => [s.name, s]));
+    return live.sectors
+      .map((s) => {
+        const rec = recorded.get(s.name) ?? {};
+        return {
+          name: s.name,
+          pct: s.change_pct ?? null,
+          open: s.open ?? rec.open ?? null,
+          high: s.high ?? rec.high ?? null,
+          low: s.low ?? rec.low ?? null,
+          close: s.value ?? rec.close ?? null,
+          turnover: s.turnover ?? rec.turnover ?? null,
+          volume: s.volume ?? rec.volume ?? null,
+        };
+      })
+      .filter((s) => s.pct != null && s.close != null)
+      .sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+  }, [live, derived]);
 
   if (error && !derived) {
     return (
@@ -754,7 +903,7 @@ function Dashboard() {
   return (
     <div className="dashboard-page">
       <div className="dash-inner">
-        <SessionStrip date={derived.date} gainers={derived.topGainers} losers={derived.topLosers} />
+        <SessionStrip date={derived.date} live={live} />
 
         <motion.div
           className="dash-cols"
@@ -763,18 +912,26 @@ function Dashboard() {
           variants={{ hidden: {}, show: { transition: { staggerChildren: 0.045 } } }}
         >
           <Reveal className="col-12" variants={reveal}>
-            <Hero derived={derived} />
+            <Hero derived={derived} live={live} />
           </Reveal>
           <Reveal className="col-12" variants={reveal}>
-            <ReadoutRail derived={derived} />
+            <ReadoutRail derived={derived} live={live} />
           </Reveal>
           <Reveal className="col-12" variants={reveal}>
-            <SectorPanel sectors={derived.sectors} />
+            <BreadthPanel breadth={derived.breadth} liveBreadth={live?.is_open ? live?.breadth : null} />
           </Reveal>
-          <LensCards derived={derived} reveal={reveal} />
+          {!liveError && live?.is_open && live?.index && (
+            <Reveal className="col-12" variants={reveal}>
+              <LiveMarket live={live} />
+            </Reveal>
+          )}
+          <Reveal className="col-12" variants={reveal}>
+            <SectorPanel sectors={derived.sectors} liveSectors={liveSectors} isOpen={Boolean(live?.is_open)} />
+          </Reveal>
+          <LensCards derived={derived} live={live} reveal={reveal} />
         </motion.div>
 
-        <DashFooter />
+        <DashFooter isOpen={Boolean(live?.is_open)} />
       </div>
     </div>
   );

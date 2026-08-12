@@ -1,10 +1,19 @@
 import { API_BASE_URL } from "../../api/config";
 
 const PERIOD_TO_INTERVAL = {
+  minute: "1m",
   day: "1D",
   week: "1W",
   month: "1M",
 };
+
+function intervalFor(period) {
+  if (period.timespan === "minute") {
+    const mult = Number(period.multiplier) || 1;
+    return `${mult}m`;
+  }
+  return PERIOD_TO_INTERVAL[period.timespan] ?? "1D";
+}
 
 const barCache = new Map();
 const BAR_CACHE_LIMIT = 60;
@@ -20,8 +29,8 @@ const NPT_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-function cacheKey(ticker, timespan, isIndex = false) {
-  return `${isIndex ? "index" : "stock"}|${ticker}|${timespan}`;
+function cacheKey(ticker, timespan, isIndex = false, multiplier = 1) {
+  return `${isIndex ? "index" : "stock"}|${ticker}|${timespan}|${multiplier}`;
 }
 
 function trimCache() {
@@ -41,9 +50,9 @@ function toDate(ms) {
 
 function toKLineData(rows) {
   return rows.map((r) => {
-    const [y, m, d] = String(r.time).slice(0, 10).split("-").map(Number);
+    const t = String(r.time);
     return {
-      timestamp: Date.UTC(y, m - 1, d) - NPT_OFFSET_MS,
+      timestamp: nptToEpochMs(t),
       open: r.open,
       high: r.high,
       low: r.low,
@@ -61,6 +70,16 @@ function toKLineData(rows) {
   });
 }
 
+// "YYYY-MM-DD" -> midnight NPT; "YYYY-MM-DD HH:MM" -> that minute in NPT.
+// Weekly/monthly bars arrive as "YYYY-MM-DDTHH:MM:SS" — normalize the "T"
+// separator before splitting.
+function nptToEpochMs(t) {
+  const [datePart, timePart = "00:00"] = t.replace("T", " ").split(" ");
+  const [y, m, d] = datePart.split("-").map(Number);
+  const [hh, mm] = timePart.split(":").map(Number);
+  return Date.UTC(y, m - 1, d, hh || 0, mm || 0) - NPT_OFFSET_MS;
+}
+
 function mergeBars(existing, incoming) {
   const map = new Map();
   for (const b of existing) map.set(b.timestamp, b);
@@ -68,15 +87,15 @@ function mergeBars(existing, incoming) {
   return [...map.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
-export function getCachedBars(ticker, timespan = "day", isIndex = false) {
-  return barCache.get(cacheKey(ticker, timespan, isIndex)) || [];
+export function getCachedBars(ticker, timespan = "day", isIndex = false, multiplier = 1) {
+  return barCache.get(cacheKey(ticker, timespan, isIndex, multiplier)) || [];
 }
 
-export async function getFullBars(ticker, timespan = "day") {
-  const key = cacheKey(ticker, timespan, false);
+export async function getFullBars(ticker, timespan = "day", multiplier = 1) {
+  const key = cacheKey(ticker, timespan, false, multiplier);
   const cached = barCache.get(key);
   if (cached && cached.length > 0) return cached;
-  const interval = PERIOD_TO_INTERVAL[timespan] ?? "1D";
+  const interval = intervalFor({ timespan, multiplier });
   const res = await fetch(
     `${API_BASE_URL}/stocks/${encodeURIComponent(ticker)}/candles?interval=${interval}`
   );
@@ -118,6 +137,7 @@ export function createDatafeed({ isIndex = false, indexNames = [], onPeriodChang
   // shows the same candles repeatedly.
   let deliveredSymbol = null;
   let deliveredTimespan = null;
+  let deliveredMultiplier = null;
   let deliveredSet = null;
   let lastPeriodTimespan = null;
 
@@ -148,15 +168,21 @@ export function createDatafeed({ isIndex = false, indexNames = [], onPeriodChang
       }
       lastPeriodTimespan = period.timespan;
 
-      if (deliveredSymbol !== symbol.ticker || deliveredTimespan !== period.timespan) {
+      const multiplier = period.multiplier || 1;
+      if (
+        deliveredSymbol !== symbol.ticker ||
+        deliveredTimespan !== period.timespan ||
+        deliveredMultiplier !== multiplier
+      ) {
         // New symbol or period: the widget replaces its data (applyNewData),
         // so the delivered set restarts with this request.
         deliveredSymbol = symbol.ticker;
         deliveredTimespan = period.timespan;
+        deliveredMultiplier = multiplier;
         deliveredSet = new Set();
       }
 
-      const interval = PERIOD_TO_INTERVAL[period.timespan] ?? "1D";
+      const interval = intervalFor(period);
       const params = new URLSearchParams({ interval });
       const fromDate = toDate(from);
       const toDateStr = toDate(to);
@@ -166,13 +192,15 @@ export function createDatafeed({ isIndex = false, indexNames = [], onPeriodChang
       const res = await fetch(candlesUrl(symbol.ticker, params));
       if (!res.ok) throw new Error(`API error: ${res.status}`);
       const payload = await res.json();
-      const bars = toKLineData(isIndex ? payload.bars : payload);
+      // Intraday endpoints return { bars: [...] }; daily returns the array.
+      const rows = isIndex ? payload.bars : Array.isArray(payload) ? payload : payload.bars || [];
+      const bars = toKLineData(rows);
 
       // Keep the windowed result in the shared cache (getFullBars / period
       // switches benefit), but return only the requested window — the widget
       // manages its own bar list and appends on loadMore.
-      const key = cacheKey(symbol.ticker, period.timespan, isIndex);
-      barCache.set(key, mergeBars(getCachedBars(symbol.ticker, period.timespan, isIndex), bars));
+      const key = cacheKey(symbol.ticker, period.timespan, isIndex, period.multiplier || 1);
+      barCache.set(key, mergeBars(getCachedBars(symbol.ticker, period.timespan, isIndex, period.multiplier || 1), bars));
       trimCache();
 
       // Drop bars this widget has already received. A subsequent (loadMore)

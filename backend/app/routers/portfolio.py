@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..crud import get_latest_all
 from ..database import get_db
+from ..services.live import store as live_store
 
 router = APIRouter(
     prefix="/api/portfolio",
@@ -58,17 +59,27 @@ def _list(db):
 
 
 def _quote_map(db):
-    """symbol -> {date, close, prev_close} from the latest quote pass."""
+    """symbol -> {date, close, prev_close} — live LTP when fresh, else daily."""
+    symbols = [r[1] for r in db.execute(text("SELECT id, symbol FROM holdings")).all()]
     out = {}
-    for r in get_latest_all(db):
-        symbol, trade_date, close, prev_close = r[0], r[1], r[2], r[3]
-        if close is None:
-            continue
+    live_quotes = live_store.live_quote_map(symbols)
+    for symbol, quote in live_quotes.items():
         out[symbol] = {
-            "date": str(trade_date)[:10],
-            "close": float(close),
-            "prev_close": float(prev_close) if prev_close else None,
+            "date": quote["date"],
+            "close": float(quote["close"]),
+            "prev_close": float(quote["prev_close"]) if quote.get("prev_close") else None,
         }
+    daily_symbols = [s for s in set(symbols) if s not in out]
+    if daily_symbols:
+        for r in get_latest_all(db):
+            symbol, trade_date, close, prev_close = r[0], r[1], r[2], r[3]
+            if close is None or symbol not in daily_symbols:
+                continue
+            out[symbol] = {
+                "date": str(trade_date)[:10],
+                "close": float(close),
+                "prev_close": float(prev_close) if prev_close else None,
+            }
     return out
 
 

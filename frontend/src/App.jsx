@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { BrowserRouter, NavLink, Route, Routes, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Moon, Sun, X } from "@phosphor-icons/react";
 
@@ -7,7 +7,9 @@ import Dashboard from "./pages/Dashboard";
 import Portfolio from "./pages/Portfolio";
 import Screener from "./pages/Screener";
 import BrandMark from "./components/BrandMark";
+import Ticker from "./components/Ticker";
 import { API_BASE_URL } from "./api/config";
+import { useLiveMarket } from "./hooks/useLiveMarket";
 import { ThemeProvider, useTheme } from "./theme";
 
 const Charts = lazy(() => import("./pages/Charts"));
@@ -105,6 +107,125 @@ function AppLink({ to, end = false, children }) {
         </>
       )}
     </NavLink>
+  );
+}
+
+function indexItem(name, price, pct) {
+  if (pct == null || price == null) return null;
+  return {
+    symbol: name.replace(/ Index$|SubIndex$/, ""),
+    nav: name,
+    price,
+    pct,
+    tone: pct > 0 ? "up" : pct < 0 ? "down" : "flat",
+  };
+}
+
+function TickerTape() {
+  const navigate = useNavigate();
+  const { live, liveError } = useLiveMarket({ includeQuotes: false });
+  const [recorded, setRecorded] = useState(null);
+  const recordedRef = useRef(null);
+
+  // Latest recorded session: indices + top movers (used once the market
+  // closes, and as a fallback when the live feed hasn't delivered yet).
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const [indicesRes, gainersRes, losersRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/market/indices/summary`),
+          fetch(`${API_BASE_URL}/market/top/gainers`),
+          fetch(`${API_BASE_URL}/market/top/losers`),
+        ]);
+        if (!indicesRes.ok || !gainersRes.ok || !losersRes.ok) return;
+        const [indices, gainers, losers] = await Promise.all([
+          indicesRes.json(),
+          gainersRes.json(),
+          losersRes.json(),
+        ]);
+        if (cancelled) return;
+        setRecorded({ indices, gainers: gainers.rows || [], losers: losers.rows || [] });
+      } catch {
+        /* recorded feed unavailable — ticker falls back to live-only */
+      }
+    };
+    load();
+    const timer = setInterval(load, STATUS_INTERVAL);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const isOpen = Boolean(live?.is_open);
+  const hasLive = isOpen && live?.index?.length;
+
+  const items = useMemo(() => {
+    // Live session: indices + movers straight off the tape.
+    if (hasLive) {
+      const out = [];
+      for (const idx of live.index.slice(0, 6)) {
+        const item = indexItem(idx.name, idx.value, idx.change_pct);
+        if (item) out.push({ ...item, nav: idx.name });
+      }
+      const push = (rows) =>
+        (rows || []).slice(0, 5).forEach((r) => {
+          if (r.change_pct == null || r.ltp == null) return;
+          out.push({
+            symbol: r.symbol,
+            nav: r.symbol,
+            price: r.ltp,
+            pct: r.change_pct,
+            tone: r.change_pct > 0 ? "up" : r.change_pct < 0 ? "down" : "flat",
+          });
+        });
+      push(live.top?.gainers);
+      push(live.top?.losers);
+      return out;
+    }
+
+    // Last recorded session (NEPSE first, then other indices + movers).
+    const rec = recorded || recordedRef.current;
+    const out = [];
+    const names = (rec?.indices || [])
+      .slice()
+      .sort((a, b) => (a.name === "NEPSE Index") - (b.name === "NEPSE Index") || 0);
+    for (const idx of names.slice(0, 8)) {
+      const item = indexItem(idx.name, idx.close, idx.percent_change);
+      if (item) out.push({ ...item, nav: idx.name });
+    }
+    const push = (rows) =>
+      (rows || []).slice(0, 5).forEach((r) => {
+        if (r.change_percent == null || r.close == null) return;
+        out.push({
+          symbol: r.symbol,
+          nav: r.symbol,
+          price: r.close,
+          pct: Number(r.change_percent),
+          tone: Number(r.change_percent) > 0 ? "up" : Number(r.change_percent) < 0 ? "down" : "flat",
+        });
+      });
+    push(rec?.gainers);
+    push(rec?.losers);
+    return out;
+  }, [live, recorded, hasLive]);
+
+  // Keep the last non-empty recorded list around so the tape never goes
+  // blank while the recorded refresh is in flight.
+  useEffect(() => {
+    if (recorded) recordedRef.current = recorded;
+  }, [recorded]);
+
+  if (items.length === 0) return null;
+  const status = !liveError && isOpen ? "LIVE" : "RECORDED";
+
+  return (
+    <Ticker
+      items={items}
+      status={status}
+      onSelect={(item) => navigate(`/chart?symbol=${encodeURIComponent(item.nav || item.symbol)}`)}
+    />
   );
 }
 
@@ -216,6 +337,7 @@ function AppInner() {
             {statusLabel}
           </span>
         </nav>
+        <TickerTape />
         <main className="app-main" id="main">
           <Suspense fallback={<div className="pro-chart-page__status">Loading…</div>}>
             <Routes>

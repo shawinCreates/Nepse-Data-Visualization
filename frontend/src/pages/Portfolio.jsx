@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ArrowUpRight, DownloadSimple, PencilSimple, Plus, TrashSimple, X } from "@phosphor-icons/react";
 
 import { API_BASE_URL } from "../api/config";
+import { useLiveMarket } from "../hooks/useLiveMarket";
 import { fmtMoney, fmtNumber, fmtPct } from "../lib/format";
 
 const EMPTY = {
@@ -169,6 +170,7 @@ function HoldingModal({ open, initial, symbols, onClose, onSave }) {
 
 function Portfolio() {
   const navigate = useNavigate();
+  const { live, liveError } = useLiveMarket({ includeQuotes: true });
   const [data, setData] = useState(EMPTY);
   const [symbols, setSymbols] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -245,6 +247,32 @@ function Portfolio() {
 
   const { invested, value, change, change_pct, day_change, date, holdings } = data;
 
+  // Live overlay: where a holding has a live quote, use it for value.
+  const liveRows = useMemo(() => {
+    if (!live?.quotes) return null;
+    const bySymbol = new Map(live.quotes.map((q) => [q.symbol, q]));
+    let liveValue = 0;
+    let matched = 0;
+    const rows = holdings.map((h) => {
+      const q = bySymbol.get(h.symbol);
+      const price = q?.ltp ?? h.close ?? null;
+      if (price == null) return { ...h, livePrice: null, liveValue: null, livePct: null };
+      const lv = h.quantity * price;
+      liveValue += lv;
+      matched += 1;
+      return {
+        ...h,
+        livePrice: price,
+        liveValue: lv,
+        livePct: q?.change_pct != null ? q.change_pct : null,
+      };
+    });
+    if (matched === 0) return null;
+    return { rows, liveValue, delta: liveValue - value };
+  }, [live, holdings, value]);
+
+  const liveOn = !liveError && live?.is_open && liveRows;
+
   return (
     <div className="market-page">
       <section className="market-section">
@@ -253,6 +281,7 @@ function Portfolio() {
             <div className="market-section__title">Portfolio</div>
             <div className="market-section__date">
               {date ? `priced at ${date} close` : "no quote data"} · {holdings.length} position{holdings.length === 1 ? "" : "s"}
+              {liveOn && <span className="session-status session-status--open pf-live"><span className="session-status__dot" /> LIVE</span>}
             </div>
           </div>
           <div className="market-chips">
@@ -275,7 +304,15 @@ function Portfolio() {
 
         <div className="market-cards">
           <SummaryCard label="Invested" value={fmtMoney(invested)} />
-          <SummaryCard label="Current value" value={fmtMoney(value)} />
+          <SummaryCard
+            label="Current value"
+            value={fmtMoney(liveOn ? liveRows.liveValue : value)}
+            sub={
+              liveOn
+                ? `live · ${liveRows.delta >= 0 ? "+" : "−"}${fmtMoney(Math.abs(liveRows.delta))} vs close`
+                : null
+            }
+          />
           <SummaryCard
             label="Unrealized P&L"
             value={`${change >= 0 ? "+" : "−"}${fmtMoney(Math.abs(change))}`}
@@ -333,7 +370,18 @@ function Portfolio() {
                     </td>
                     <td className="pf-num">{fmtNumber(h.quantity, 0)}</td>
                     <td className="pf-num">{fmtNumber(h.avg_price)}</td>
-                    <td className="pf-num">{h.close != null ? fmtNumber(h.close) : "–"}</td>
+                    <td className="pf-num">
+                      {liveOn && h.livePrice != null ? (
+                        <Tone value={h.livePrice - h.close}>
+                          {fmtNumber(h.livePrice)}
+                          <span className="pf-live-tag">L</span>
+                        </Tone>
+                      ) : h.close != null ? (
+                        fmtNumber(h.close)
+                      ) : (
+                        "–"
+                      )}
+                    </td>
                     <td className="pf-num">{h.value != null ? fmtMoney(h.value) : "–"}</td>
                     <td className="pf-num">
                       <Tone value={h.change}>{h.change != null ? `${h.change >= 0 ? "+" : ""}${fmtMoney(h.change)} · ${fmtPct(h.change_pct)}` : "–"}</Tone>

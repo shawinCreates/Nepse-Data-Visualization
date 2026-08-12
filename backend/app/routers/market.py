@@ -11,6 +11,7 @@ from ..crud import (
     get_index_candles,
     get_index_candles_range,
     get_index_summary,
+    get_index_volume,
     get_indices,
     get_latest_trade_date,
     get_market_summary,
@@ -100,14 +101,23 @@ def indices(
         trade_date = get_latest_trade_date(db)
     except NeonUnavailable as exc:
         raise HTTPException(status_code=503, detail=f"Neon unavailable: {exc}") from exc
-    return {"date": str(trade_date) if trade_date else None, "indices": _indices_response(rows, index)}
+
+    series = _indices_response(rows, index)
+    # Attach traded-shares volume (constituent sum for sub-indices, whole
+    # market for meta indices) so index candles render the volume pane too.
+    for name, candles in series.items():
+        dates = [c["time"] for c in candles]
+        volume_by_date = get_index_volume(db, name, dates)
+        for c in candles:
+            c["volume"] = volume_by_date.get(c["time"])
+    return {"date": str(trade_date) if trade_date else None, "indices": series}
 
 
 @router.get("/indices/summary")
 def indices_summary(
     db: Session = Depends(get_db),
 ):
-    return [
+    rows = [
         {
             "name": name,
             "date": str(trade_date),
@@ -121,9 +131,17 @@ def indices_summary(
         }
         for name, trade_date, open_, high, low, close, point_change, percent_change, turnover in get_index_summary(db)
     ]
+    volume_by_index = {
+        name: get_index_volume(db, name, [r["date"] for r in rows if r["name"] == name])
+        for name in {r["name"] for r in rows}
+    }
+    for r in rows:
+        r["volume"] = volume_by_index.get(r["name"], {}).get(r["date"])
+    return rows
 
 
-def _index_candle_rows(rows):
+def _index_candle_rows(rows, volume_by_date=None):
+    volume_by_date = volume_by_date or {}
     return [
         {
             "time": str(trade_date),
@@ -132,6 +150,7 @@ def _index_candle_rows(rows):
             "low": float(low) if low is not None else None,
             "close": float(close) if close is not None else None,
             "turnover": float(turnover) if turnover is not None else None,
+            "volume": volume_by_date.get(str(trade_date)),
         }
         for trade_date, open_, high, low, close, point_change, percent_change, turnover in rows
     ]
@@ -143,7 +162,7 @@ def _resample_index_rows(rows, interval):
     df = df.sort_index()
     rule = {"1W": "W", "1M": "ME"}[interval]
     resampled = df.resample(rule).agg(
-        {"open": "first", "high": "max", "low": "min", "close": "last", "turnover": "sum"}
+        {"open": "first", "high": "max", "low": "min", "close": "last", "turnover": "sum", "volume": "sum"}
     ).dropna(subset=["open"])
     return [
         {
@@ -153,6 +172,7 @@ def _resample_index_rows(rows, interval):
             "low": row.low,
             "close": row.close,
             "turnover": row.turnover,
+            "volume": row.volume,
         }
         for idx, row in resampled.iterrows()
     ]
@@ -180,7 +200,8 @@ def index_candles(
     if not rows:
         raise HTTPException(status_code=404, detail=f"unknown index: {index_name}")
 
-    candles = _index_candle_rows(rows)
+    volume_by_date = get_index_volume(db, index_name, [str(r[0]) for r in rows])
+    candles = _index_candle_rows(rows, volume_by_date)
     if interval != "1D":
         candles = _resample_index_rows(candles, interval)
     if limit is not None:
@@ -228,6 +249,8 @@ def top(
     db: Session = Depends(get_db),
 ):
     fields = TOP_KIND_COLUMNS.get(kind)
+    if not fields:
+        fields = ["volume", "ltp"] if kind == "volume" else None
     if not fields:
         raise HTTPException(status_code=404, detail=f"unknown kind: {kind}")
 

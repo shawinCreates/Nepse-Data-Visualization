@@ -158,6 +158,53 @@ MARKET_TABLES = {
             created_at TEXT NOT NULL
         )
     """,
+    "market_quotes": """
+        CREATE TABLE IF NOT EXISTS market_quotes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            security_id TEXT,
+            security_name TEXT,
+            last_traded_price REAL,
+            close_price REAL,
+            previous_close REAL,
+            percentage_change REAL,
+            total_trade_quantity REAL,
+            source TEXT,
+            fetched_at_utc TEXT NOT NULL
+        )
+    """,
+    "market_status_snapshots": """
+        CREATE TABLE IF NOT EXISTS market_status_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            is_open INTEGER,
+            status_text TEXT,
+            as_of TEXT,
+            fetched_at_utc TEXT NOT NULL
+        )
+    """,
+    "live_indices": """
+        CREATE TABLE IF NOT EXISTS live_indices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            index_name TEXT NOT NULL,
+            value REAL,
+            open REAL,
+            high REAL,
+            low REAL,
+            change REAL,
+            change_pct REAL,
+            fetched_at_utc TEXT NOT NULL
+        )
+    """,
+    "securities": """
+        CREATE TABLE IF NOT EXISTS securities (
+            symbol TEXT PRIMARY KEY,
+            name TEXT,
+            category TEXT NOT NULL
+                CHECK (category IN ('stock', 'index', 'subindex')),
+            sector TEXT,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """,
 }
 
 
@@ -210,6 +257,23 @@ def init_sqlite():
                 conn.execute(text(f"ALTER TABLE ohlcv ADD COLUMN {definition}"))
         for ddl in MARKET_TABLES.values():
             conn.execute(text(ddl))
+        table_names = {
+            row[0]
+            for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()
+        }
+        if "market_quotes" in table_names:
+            conn.execute(
+                text(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_market_quotes_symbol_fetched
+                    ON market_quotes (symbol, fetched_at_utc)
+                    """
+                )
+            )
+        if "securities" in table_names:
+            from .services.securities import sync_securities
+
+            sync_securities()
 
 
 def get_db():

@@ -8,3 +8,6 @@ pydantic
 psycopg
 python-dotenv
 google-genai
+requests
+tenacity
+nepse @ git+https://github.com/basic-bgnr/NepseUnofficialApi.git@2f09fbfdcbaf23545d5755b6f11b367324d5b8a4

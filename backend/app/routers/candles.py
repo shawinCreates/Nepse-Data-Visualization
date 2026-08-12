@@ -6,11 +6,14 @@ from sqlalchemy.orm import Session
 
 from ..crud import get_candles
 from ..database import get_db
+from ..services.intraday import load_intraday_bars
 
 router = APIRouter(
     prefix="/api/stocks",
     tags=["Candles"],
 )
+
+INTRADAY_INTERVALS = {"1m", "5m", "15m"}
 
 
 def _clean(value):
@@ -123,10 +126,21 @@ def candles(
     symbol: str,
     from_date: date | None = None,
     to_date: date | None = None,
-    interval: str = Query("1D", pattern="^(1D|1W|1M)$"),
+    interval: str = Query("1D", pattern="^(1m|5m|15m|1D|1W|1M)$"),
+    session_date: str | None = Query(None, description="NPT session date for intraday, YYYY-MM-DD"),
     db: Session = Depends(get_db),
 ):
     symbol = symbol.upper()
+
+    if interval in INTRADAY_INTERVALS:
+        result = load_intraday_bars(symbol, interval=interval, session_date=session_date)
+        return {
+            "symbol": symbol,
+            "interval": interval,
+            "session_date": result["session_date"],
+            "snapshots": result["snapshots"],
+            "bars": result["bars"],
+        }
 
     rows = get_candles(
         db,

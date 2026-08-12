@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from ..crud import get_latest_all
 from ..database import get_db
+from ..services.live import store as live_store
 
 router = APIRouter(
     prefix="/api/orders",
@@ -51,12 +52,19 @@ class AlertPatch(BaseModel):
 
 
 def _quote_map(db):
+    # Live LTP first (fresh in-memory snapshot); daily close as fallback.
     out = {}
-    for r in get_latest_all(db):
-        symbol, trade_date, close = r[0], r[1], r[2]
-        if close is None:
-            continue
-        out[symbol] = {"date": str(trade_date)[:10], "close": float(close)}
+    symbols = [r[1] for r in db.execute(text("SELECT id, symbol FROM order_alerts")).all()]
+    live_quotes = live_store.live_quote_map(symbols)
+    for symbol, quote in live_quotes.items():
+        out[symbol] = {"date": quote["date"], "close": float(quote["close"])}
+    daily_symbols = [s for s in set(symbols) if s not in out]
+    if daily_symbols:
+        for r in get_latest_all(db):
+            symbol, trade_date, close = r[0], r[1], r[2]
+            if close is None or symbol not in daily_symbols:
+                continue
+            out[symbol] = {"date": str(trade_date)[:10], "close": float(close)}
     return out
 
 

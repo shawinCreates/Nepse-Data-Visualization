@@ -14,7 +14,7 @@ import numpy as np
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from ..crud import get_candles
+from ..crud import load_analysis_rows
 from ..database import get_db
 from ..services.indicators import indicators_latest
 from ..services.score import entry_risk, rating, smartchart_score
@@ -37,7 +37,9 @@ def _arrays(rows):
 
 
 def analyze_symbol(db, symbol: str):
-    rows = get_candles(db, symbol.upper())
+    rows = load_analysis_rows(db, symbol)
+    if not rows or len(rows) < 60:
+        rows = load_analysis_rows(db, symbol.upper())
     if not rows or len(rows) < 60:
         return None
     o, h, l, c, v, prev = _arrays(rows)

@@ -17,7 +17,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from ..crud import get_candles
+from ..crud import load_analysis_rows
 from ..database import get_db
 from ..services.patterns import (
     PATTERN_DEFAULTS,
@@ -172,7 +172,9 @@ def symbol_patterns(
     db: Session = Depends(get_db),
 ):
     symbol = symbol.upper()
-    rows = get_candles(db, symbol)
+    rows = load_analysis_rows(db, symbol)
+    if not rows or len(rows) < PATTERN_DEFAULTS["min_bars"]:
+        rows = load_analysis_rows(db, symbol.lower())
     if not rows or len(rows) < PATTERN_DEFAULTS["min_bars"]:
         return {"symbol": symbol, "interval": interval, "computed_at": None, "patterns": []}
     dates, arr = _resample_arrays(*_rows_to_arrays(rows), interval)

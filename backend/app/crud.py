@@ -15,6 +15,17 @@ from .database import (
     TOP_KIND_COLUMNS,
 )
 from .models import DailyPrice
+
+# kind -> table. "volume" is an alias for the top_tradedshares table so the
+# API can serve top 10 volume without the SQLite/Neon pipelines knowing it.
+KIND_TO_TABLE = {
+    "gainers": "top_gainers",
+    "losers": "top_losers",
+    "turnovers": "top_turnovers",
+    "tradedshares": "top_tradedshares",
+    "transactions": "top_transactions",
+    "volume": "top_tradedshares",
+}
 from .neon import (
     NeonUnavailable,
     _fetch_all,
@@ -377,7 +388,7 @@ def get_index_candles_range(db, index_name: str):
     row = db.execute(
         text(
             "SELECT MIN(trade_date), MAX(trade_date) FROM indices "
-            "WHERE index_name = :index_name"
+            "WHERE index_name = :index_name COLLATE NOCASE"
         ),
         {"index_name": index_name},
     ).first()
@@ -416,7 +427,7 @@ def get_index_candles(db, index_name: str, start=None, end=None):
 def _index_candles_local(db, index_name, start=None, end=None):
     sql = (
         "SELECT trade_date, open, high, low, close, point_change, percent_change, turnover "
-        "FROM indices WHERE index_name = :index_name"
+        "FROM indices WHERE index_name = :index_name COLLATE NOCASE"
     )
     params = {"index_name": index_name}
     if start:
@@ -446,14 +457,133 @@ def get_index_summary(db):
     ).all()
 
 
+def get_index_volume(db, index_name: str, dates=None):
+    """traded-shares volume for an index on the given dates.
+
+    Meta indices (NEPSE, Float, ...) carry the whole market's traded shares
+    from the session summary; sector sub-indices sum the volumes of their
+    constituent stocks via the securities catalog. Returns {date: volume}.
+    """
+    from .services.securities import META_INDEX_NAMES, SECTOR_GROUP_BY_INDEX
+
+    if index_name in META_INDEX_NAMES:
+        rows = db.execute(
+            text(
+                """
+                SELECT trade_date, value FROM market_summary
+                WHERE label = 'Total Traded Shares'
+                  AND trade_date = (SELECT MAX(trade_date) FROM market_summary)
+                """
+            )
+        ).all() if not dates else db.execute(
+            text(
+                f"""
+                SELECT trade_date, value FROM market_summary
+                WHERE label = 'Total Traded Shares'
+                  AND trade_date IN ({",".join(":d%d" % i for i in range(len(dates)))})
+                """
+            ),
+            {f"d{i}": d for i, d in enumerate(dates)},
+        ).all()
+        out = {}
+        for trade_date, value in rows:
+            try:
+                out[str(trade_date)] = float(str(value).replace(",", ""))
+            except (TypeError, ValueError):
+                pass
+        return out
+
+    group = SECTOR_GROUP_BY_INDEX.get(index_name)
+    if not group:
+        return {}
+
+    symbols = [
+        r[0]
+        for r in db.execute(
+            text(
+                """
+                SELECT symbol FROM securities
+                WHERE category = 'stock' AND sector = :group
+                """
+            ),
+            {"group": group},
+        ).all()
+    ]
+    if not symbols:
+        return {}
+
+    params = {f"s{i}": s for i, s in enumerate(symbols)}
+    if dates:
+        params.update({f"d{i}": d for i, d in enumerate(dates)})
+    rows = db.execute(
+        text(
+            f"""
+            SELECT date, SUM(volume) AS vol FROM ohlcv
+            WHERE symbol IN ({",".join(":s%d" % i for i in range(len(symbols)))})
+              {f"AND date IN ({','.join(':d%d' % i for i in range(len(dates)))})" if dates else ""}
+            GROUP BY date
+            """
+        ),
+        params,
+    ).all()
+    return {str(d): float(v) if v is not None else 0.0 for d, v in rows}
+
+
+def load_analysis_rows(db, symbol: str):
+    """Candle rows in the unified 14-tuple order for analysis/patterns.
+
+    Stocks read straight from `ohlcv`; index and sub-index names (including
+    canonical names of live sectors) are served from the `indices` table with
+    a derived volume column and prev_close from the prior bar, so the whole
+    indicator/pattern pipeline works on every chartable series.
+    """
+    from .services.securities import is_index_symbol
+
+    rows = get_candles(db, symbol)
+    if rows or not is_index_symbol(symbol):
+        return rows
+
+    index_rows = _index_candles_local(db, symbol)
+    if not index_rows:
+        return []
+    dates = [str(r[0]) for r in index_rows]
+    volume_by_date = get_index_volume(db, symbol, dates)
+    out = []
+    prev_close = None
+    for trade_date, open_, high, low, close, _pt, _pct, turnover in index_rows:
+        out.append(
+            (
+                trade_date,
+                open_ if open_ is not None else close,
+                high if high is not None else close,
+                low if low is not None else close,
+                close,
+                None,  # vwap
+                volume_by_date.get(str(trade_date), 0),  # volume
+                turnover,
+                None,  # transactions
+                prev_close,
+                None,
+                None,
+                None,
+                None,
+            )
+        )
+        prev_close = close
+    return out
+
+
 # Canonical order: (trade_date, rank, symbol, company_name, *kind_fields,
 # ohlcv_open, ohlcv_high, ohlcv_low, ohlcv_close, ohlcv_volume,
 # ohlcv_turnover, ohlcv_prev_close) — 13 values
 def get_top(db, kind, date=None):
     cols = TOP_KIND_COLUMNS.get(kind)
     if not cols:
+        cols = ["volume", "ltp"] if kind == "volume" else None
+    if not cols:
         raise NeonUnavailable(f"unknown top table: {kind}")
     kind_sql = ", ".join(f"t.{col}" for col in cols)
+    table = KIND_TO_TABLE.get(kind, f"top_{kind}")
     if date:
         rows = db.execute(
             text(
@@ -462,7 +592,7 @@ def get_top(db, kind, date=None):
                        o.open AS ohlcv_open, o.high AS ohlcv_high, o.low AS ohlcv_low,
                        o.close AS ohlcv_close, o.volume AS ohlcv_volume,
                        o.turnover AS ohlcv_turnover, o.prev_close AS ohlcv_prev_close
-                FROM top_{kind} t
+                FROM {table} t
                 LEFT JOIN ohlcv o ON o.symbol = t.symbol AND o.date = t.trade_date
                 WHERE t.trade_date = :date
                 ORDER BY t.rank
@@ -478,9 +608,9 @@ def get_top(db, kind, date=None):
                        o.open AS ohlcv_open, o.high AS ohlcv_high, o.low AS ohlcv_low,
                        o.close AS ohlcv_close, o.volume AS ohlcv_volume,
                        o.turnover AS ohlcv_turnover, o.prev_close AS ohlcv_prev_close
-                FROM top_{kind} t
+                FROM {table} t
                 LEFT JOIN ohlcv o ON o.symbol = t.symbol AND o.date = t.trade_date
-                WHERE t.trade_date = (SELECT MAX(trade_date) FROM top_{kind})
+                WHERE t.trade_date = (SELECT MAX(trade_date) FROM {table})
                 ORDER BY t.rank
                 """
             )
@@ -492,7 +622,7 @@ def get_top(db, kind, date=None):
             return _fetch_all(
                 f"""SELECT t.trade_date, t.rank, t.symbol, t.company_name, {kind_sql},
                        o.open, o.high, o.low, o.close, o.volume, o.turnover, o.prev_close
-                    FROM top_{kind} t
+                    FROM {table} t
                     LEFT JOIN daily_price o ON o.symbol = t.symbol AND o.trade_date = t.trade_date
                     WHERE t.trade_date = %s ORDER BY t.rank""",
                 [date],
@@ -500,9 +630,9 @@ def get_top(db, kind, date=None):
         return _fetch_all(
             f"""SELECT t.trade_date, t.rank, t.symbol, t.company_name, {kind_sql},
                    o.open, o.high, o.low, o.close, o.volume, o.turnover, o.prev_close
-                FROM top_{kind} t
+                FROM {table} t
                 LEFT JOIN daily_price o ON o.symbol = t.symbol AND o.trade_date = t.trade_date
-                WHERE t.trade_date = (SELECT MAX(trade_date) FROM top_{kind})
+                WHERE t.trade_date = (SELECT MAX(trade_date) FROM {table})
                 ORDER BY t.rank"""
         )
     except NeonUnavailable:

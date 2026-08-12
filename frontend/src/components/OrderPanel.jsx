@@ -27,6 +27,8 @@ export default function OrderPanel({ symbol, onClose }) {
 
   useEffect(() => {
     load();
+    const timer = setInterval(load, 20_000);
+    return () => clearInterval(timer);
   }, [load]);
 
   const create = async () => {
